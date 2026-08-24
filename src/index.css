@@ -41,6 +41,8 @@ body {
   color: var(--color-ink-100);
   font-family: var(--font-ui);
   -webkit-font-smoothing: antialiased;
+  touch-action: manipulation;
+  overscroll-behavior: none;
 }
 
 ::selection { background: rgba(239, 159, 46, 0.35); }

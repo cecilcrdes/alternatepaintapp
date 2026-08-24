@@ -1,4 +1,4 @@
-import type { BrushSpec, DocMeta, Layer, StrokeOverlay } from './types';
+import type { BrushSpec, DocMeta, Layer, ShapeCfg, ShapeId, StrokeOverlay } from './types';
 import { hexToRgb } from './color';
 
 export interface StrokePoint {
@@ -42,6 +42,7 @@ export function buildStroke(
   color: string,
   size: number,
   seed = 7,
+  shape?: ShapeCfg,
 ) {
   if (!pts.length) return;
   ctx.save();
@@ -110,6 +111,13 @@ export function buildStroke(
       ctx.lineTo(jx(pts.length - 1), jy(pts.length - 1));
       ctx.stroke();
     }
+    ctx.restore();
+    return;
+  }
+
+  // ---------- formatos de bico: carimbos ao longo do caminho ----------
+  if (shape && shape.shape !== 'round' && brush.id !== 'line') {
+    stampDabs(ctx, pts, size, color, shape.shape, shape.angle, shape.aspect, seed);
     ctx.restore();
     return;
   }
@@ -282,4 +290,129 @@ export function downloadDataUrl(url: string, filename: string) {
   document.body.appendChild(a);
   a.click();
   a.remove();
+}
+
+/* ------------------------------------------------------------------ */
+/*  Formatos de bico: carimbos (dabs) distribuídos ao longo do traço   */
+/* ------------------------------------------------------------------ */
+
+/** Redensifica a polilinha em passos uniformes, interpolando a largura. */
+function resamplePath(pts: StrokePoint[], spacing: number): StrokePoint[] {
+  if (pts.length < 2) return pts.map((p) => ({ ...p }));
+  const out: StrokePoint[] = [{ ...pts[0] }];
+  let carry = 0; // distância do último ponto emitido até o início do segmento
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1];
+    const b = pts[i];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    if (len <= 0) continue;
+    let dist = spacing - carry;
+    while (dist <= len + 1e-6) {
+      const t = Math.min(1, dist / len);
+      out.push({ x: a.x + dx * t, y: a.y + dy * t, w: a.w + (b.w - a.w) * t });
+      dist += spacing;
+    }
+    carry = len - (dist - spacing);
+  }
+  const lastPt = pts[pts.length - 1];
+  const lastOut = out[out.length - 1];
+  if (Math.hypot(lastPt.x - lastOut.x, lastPt.y - lastOut.y) > spacing * 0.25) {
+    out.push({ ...lastPt });
+  }
+  return out;
+}
+
+/** Um carimbo do bico escolhido na posição/rotação dadas. */
+function drawDab(
+  ctx: CanvasRenderingContext2D,
+  shape: ShapeId,
+  x: number,
+  y: number,
+  r: number,
+  dir: number,
+  fixedAngle: number,
+  aspect: number,
+  rng: () => number,
+) {
+  if (shape === 'flat' || shape === 'square') {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(dir + fixedAngle);
+    if (shape === 'flat') {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, Math.max(0.5, r), Math.max(0.4, r * aspect), 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const s = Math.max(0.5, r * 0.92);
+      ctx.fillRect(-s, -s, s * 2, s * 2);
+    }
+    ctx.restore();
+    return;
+  }
+  if (shape === 'calligraphy') {
+    // pena com ângulo fixo: a variação de espessura nasce da direção do gesto
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(fixedAngle);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, Math.max(0.5, r), Math.max(0.35, r * aspect), 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+  if (shape === 'textured') {
+    // grão: vários micro-pontos translúcidos dentro do raio
+    const n = 7;
+    for (let k = 0; k < n; k++) {
+      const ang = rng() * Math.PI * 2;
+      const rad = Math.sqrt(rng()) * r;
+      const sr = Math.max(0.35, r * (0.16 + rng() * 0.26));
+      ctx.globalAlpha = 0.22 + rng() * 0.34;
+      ctx.beginPath();
+      ctx.arc(x + Math.cos(ang) * rad, y + Math.sin(ang) * rad, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 0.1;
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+}
+
+/** Distribui carimbos do bico ao longo dos pontos do traço. */
+export function stampDabs(
+  ctx: CanvasRenderingContext2D,
+  pts: StrokePoint[],
+  size: number,
+  color: string,
+  shape: ShapeId,
+  angle: number,
+  aspect: number,
+  seed: number,
+) {
+  if (!pts.length) return;
+  const spacing = Math.max(0.8, size * 0.085);
+  const dense = resamplePath(pts, spacing);
+  const rng = mulberry32(seed);
+  ctx.save();
+  ctx.fillStyle = color;
+  let lx = NaN;
+  let ly = NaN;
+  for (let i = 0; i < dense.length; i++) {
+    const p = dense[i];
+    const r = Math.max(0.55, (size * p.w) / 2);
+    const minD = shape === 'textured' ? Math.max(1.1, r * 0.5) : Math.max(0.7, r * 0.22);
+    if (!Number.isNaN(lx) && Math.hypot(p.x - lx, p.y - ly) < minD) continue;
+    lx = p.x;
+    ly = p.y;
+    const a = dense[Math.max(0, i - 1)];
+    const b = dense[Math.min(dense.length - 1, i + 1)];
+    const span = Math.hypot(b.x - a.x, b.y - a.y);
+    const dir = span < 0.001 ? 0 : Math.atan2(b.y - a.y, b.x - a.x);
+    drawDab(ctx, shape, p.x, p.y, r, dir, angle, aspect, rng);
+  }
+  ctx.restore();
 }

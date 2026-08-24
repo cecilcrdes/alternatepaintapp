@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import CanvasStage from './components/CanvasStage';
-import type { Pt } from './components/CanvasStage';
 import TopBar from './components/TopBar';
 import ToolRail from './components/ToolRail';
 import OptionsBar from './components/OptionsBar';
@@ -8,7 +7,7 @@ import ColorPanel from './components/ColorPanel';
 import LayersPanel from './components/LayersPanel';
 import StatusBar from './components/StatusBar';
 import { KeysModal, NewFileModal } from './components/Modals';
-import type { DocMeta, EngineState, Layer, StageHandle, ToolId } from './lib/types';
+import type { DocMeta, EngineState, Layer, PressureMode, Sample, ShapeId, StageHandle, ToolId } from './lib/types';
 import { BRUSHES } from './lib/types';
 import { clamp, rgbToHex } from './lib/color';
 import { buildStroke, compositeDoc, downloadDataUrl, floodFill, layerThumb, makeCanvas, uid } from './lib/engine';
@@ -27,6 +26,9 @@ interface StrokeState {
   raw: { x: number; y: number; t: number }[];
   lastSmooth: { x: number; y: number; t: number } | null;
   vel: number;
+  pointerType: string; // 'pen' | 'mouse' | 'touch'
+  pSm: number;         // pressão de hardware suavizada (0..1)
+  tilt: number;        // inclinação suavizada (0..1)
 }
 
 interface HistoryEntry {
@@ -69,7 +71,10 @@ export default function App() {
   const [size, setSize] = useState(12);
   const [opacity, setOpacity] = useState(100);
   const [stab, setStab] = useState(7);
-  const [pressure, setPressure] = useState(true);
+  const [pressureMode, setPressureMode] = useState<PressureMode>('auto');
+  const [shape, setShape] = useState<ShapeId>('round');
+  const [shapeAngle, setShapeAngle] = useState(45);
+  const [shapeAspect, setShapeAspect] = useState(40);
   const [tolerance, setTolerance] = useState(32);
 
   const [zoom, setZoom] = useState(0.5);
@@ -89,6 +94,7 @@ export default function App() {
   const redoRef = useRef<HistoryEntry[]>([]);
   const altToolRef = useRef<ToolId | null>(null);
   const toastSeq = useRef(0);
+  const penToastRef = useRef(false);
 
   // refs espelho para handlers estáveis
   const toolRef = useRef(tool); toolRef.current = tool;
@@ -96,7 +102,10 @@ export default function App() {
   const sizeRef = useRef(size); sizeRef.current = size;
   const opacityRef = useRef(opacity); opacityRef.current = opacity;
   const stabRef = useRef(stab); stabRef.current = stab;
-  const pressureRef = useRef(pressure); pressureRef.current = pressure;
+  const pressureModeRef = useRef(pressureMode); pressureModeRef.current = pressureMode;
+  const shapeRef = useRef(shape); shapeRef.current = shape;
+  const shapeAngleRef = useRef(shapeAngle); shapeAngleRef.current = shapeAngle;
+  const shapeAspectRef = useRef(shapeAspect); shapeAspectRef.current = shapeAspect;
   const toleranceRef = useRef(tolerance); toleranceRef.current = tolerance;
   const activeIdRef = useRef(activeId); activeIdRef.current = activeId;
   const layersRef = useRef(layers); layersRef.current = layers;
@@ -147,16 +156,30 @@ export default function App() {
     const ctx = s.canvas.getContext('2d')!;
     ctx.clearRect(0, 0, s.canvas.width, s.canvas.height);
     const t = toolRef.current;
-    buildStroke(ctx, s.points, BRUSHES[t], t === 'eraser' ? '#000000' : colorRef.current, sizeRef.current, s.seed);
+    buildStroke(
+      ctx, s.points, BRUSHES[t],
+      t === 'eraser' ? '#000000' : colorRef.current,
+      sizeRef.current, s.seed,
+      {
+        shape: shapeRef.current,
+        angle: (shapeAngleRef.current * Math.PI) / 180,
+        aspect: shapeAspectRef.current / 100,
+      },
+    );
     engineRef.current.dirty = true;
   };
 
-  const handleDown = (pt: Pt) => {
+  const handleDown = (smp: Sample) => {
     const t = toolRef.current;
     const d = docRef.current;
-    if (t === 'picker') { pickAt(pt); return; }
-    if (t === 'fill') { fillAt(pt); return; }
+    if (t === 'picker') { pickAt(smp); return; }
+    if (t === 'fill') { fillAt(smp); return; }
     if (t === 'pan') return;
+
+    if (smp.pointerType === 'pen' && !penToastRef.current) {
+      penToastRef.current = true;
+      toast('Caneta detectada — pressão real ativada no traço.');
+    }
 
     const layer = layersRef.current.find((l) => l.id === activeIdRef.current);
     if (!layer) return;
@@ -171,28 +194,31 @@ export default function App() {
       layerId: layer.id,
       before,
       seed: (Math.random() * 1e9) | 0,
-      points: [{ x: pt.x, y: pt.y, w: 1 }],
-      raw: [{ x: pt.x, y: pt.y, t: performance.now() }],
+      points: [{ x: smp.x, y: smp.y, w: 1 }],
+      raw: [{ x: smp.x, y: smp.y, t: performance.now() }],
       lastSmooth: null,
       vel: 0,
+      pointerType: smp.pointerType,
+      pSm: smp.pressure,
+      tilt: 0,
     };
     engineRef.current.stroke = { canvas: sc, erase: t === 'eraser', opacity: opacityRef.current / 100 };
     rebuildStroke();
     setStroking(true);
   };
 
-  const handleMove = (pt: Pt) => {
+  const handleMove = (smp: Sample) => {
     const s = strokeRef.current;
     if (!s) return;
 
     if (s.kind === 'line') {
-      s.points = [s.points[0], { x: pt.x, y: pt.y, w: 1 }];
+      s.points = [s.points[0], { x: smp.x, y: smp.y, w: 1 }];
       rebuildStroke();
       return;
     }
 
     const now = performance.now();
-    s.raw.push({ x: pt.x, y: pt.y, t: now });
+    s.raw.push({ x: smp.x, y: smp.y, t: now });
 
     // estabilizador: média dos últimos K pontos crus
     const K = Math.max(1, stabRef.current + 1);
@@ -206,14 +232,40 @@ export default function App() {
     const dist = Math.hypot(sx - prev.x, sy - prev.y);
     if (dist < 0.35) return;
 
-    // pressão simulada pela velocidade
+    const t = toolRef.current;
     const dt = Math.max(1, now - prev.t);
     s.vel = s.vel * 0.72 + ((dist / dt) * 1000) * 0.28;
+
+    // pressão de hardware (S Pen, mesas Wacom/Huion…) suavizada no tempo,
+    // para o traço não "pular" entre amostras de força
+    if (s.pointerType === 'pen') s.pSm = s.pSm * 0.55 + smp.pressure * 0.45;
+    else s.pSm = smp.pressure;
+
     let w = 1;
-    if (pressureRef.current && toolRef.current !== 'eraser') {
-      const tn = clamp((s.vel - 60) / 840, 0, 1);
-      w = Math.max(0.18, 1 - tn * 0.8);
+    const mode = pressureModeRef.current;
+    if (t !== 'eraser' && mode !== 'fixed') {
+      const isPen = s.pointerType === 'pen';
+      const useHardware = isPen && (mode === 'auto' || mode === 'pen');
+      if (useHardware) {
+        // curva quase linear com piso, para o traço nunca sumir de leve
+        w = 0.12 + 0.88 * s.pSm;
+      } else if (mode === 'auto' || mode === 'velocity') {
+        // simulação pela velocidade do gesto (mouse / toque)
+        const tn = clamp((s.vel - 60) / 840, 0, 1);
+        w = Math.max(0.18, 1 - tn * 0.8);
+      } else {
+        // modo "caneta" sem caneta: usa a pressão bruta reportada
+        w = 0.12 + 0.88 * s.pSm;
+      }
     }
+
+    // inclinação da caneta alarga o traço (lápis / bico texturizado)
+    const tiltMag = Math.min(1, Math.hypot(smp.tiltX, smp.tiltY) / 70);
+    if (tiltMag > 0.07 && (t === 'pencil' || shapeRef.current === 'textured')) {
+      s.tilt = s.tilt * 0.7 + tiltMag * 0.3;
+      w *= 1 + s.tilt * 0.85;
+    }
+
     s.lastSmooth = { x: sx, y: sy, t: now };
     s.points.push({ x: sx, y: sy, w });
     rebuildStroke();
@@ -260,7 +312,7 @@ export default function App() {
   }, [stroking]);
 
   /* ---------- conta-gotas e balde ---------- */
-  const pickAt = (pt: Pt) => {
+  const pickAt = (pt: Sample) => {
     const e = engineRef.current;
     const x = Math.floor(pt.x);
     const y = Math.floor(pt.y);
@@ -273,7 +325,7 @@ export default function App() {
     pushRecent(hex);
   };
 
-  const fillAt = (pt: Pt) => {
+  const fillAt = (pt: Sample) => {
     const layer = layersRef.current.find((l) => l.id === activeIdRef.current);
     if (!layer) return;
     if (!layer.visible) { toast('A camada ativa está oculta.'); return; }
@@ -534,14 +586,20 @@ export default function App() {
             size={size}
             opacity={opacity}
             stab={stab}
-            pressure={pressure}
+            pressureMode={pressureMode}
             tolerance={tolerance}
             color={color}
+            shape={shape}
+            shapeAngle={shapeAngle}
+            shapeAspect={shapeAspect}
             onSize={setSize}
             onOpacity={setOpacity}
             onStab={setStab}
-            onPressure={setPressure}
+            onPressureMode={setPressureMode}
             onTolerance={setTolerance}
+            onShape={setShape}
+            onShapeAngle={setShapeAngle}
+            onShapeAspect={setShapeAspect}
           />
           <CanvasStage
             ref={stageRef}

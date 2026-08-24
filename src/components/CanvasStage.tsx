@@ -1,15 +1,10 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
-import type { MutableRefObject, PointerEvent as RPointerEvent } from 'react';
-import type { EngineState, StageHandle, ToolId } from '../lib/types';
+import type { MutableRefObject } from 'react';
+import type { EngineState, Sample, StageHandle, ToolId } from '../lib/types';
 import { BRUSHES } from '../lib/types';
 import { compositeDoc, makeCheckerPattern } from '../lib/engine';
 import { clamp } from '../lib/color';
 import { cursorBus } from '../lib/bus';
-
-export interface Pt {
-  x: number;
-  y: number;
-}
 
 interface Props {
   engineRef: MutableRefObject<EngineState>;
@@ -17,9 +12,9 @@ interface Props {
   tool: ToolId;
   brushSize: number;
   spaceDown: boolean;
-  onDown(pt: Pt): void;
-  onMove(pt: Pt): void;
-  onUp(pt: Pt): void;
+  onDown(s: Sample): void;
+  onMove(s: Sample): void;
+  onUp(s: Sample): void;
   onZoomAt(factor: number, cx: number, cy: number): void;
   onPanBy(dx: number, dy: number): void;
   onFitSync(zoom: number): void;
@@ -165,15 +160,23 @@ const CanvasStage = forwardRef<StageHandle, Props>(function CanvasStage(
     return () => cv.removeEventListener('wheel', onWheel);
   }, []);
 
-  const toScreen = (e: RPointerEvent) => {
-    const rect = cvRef.current!.getBoundingClientRect();
-    return { sx: e.clientX - rect.left, sy: e.clientY - rect.top };
-  };
-  const toDoc = (sx: number, sy: number): Pt => {
+  const toDoc = (sx: number, sy: number) => {
     const { zoom, pan } = engineRef.current;
     return { x: (sx - pan.x) / zoom, y: (sy - pan.y) / zoom };
   };
-  const insideDoc = (p: Pt) => {
+  const sampleFrom = (ev: PointerEvent): Sample => {
+    const rect = cvRef.current!.getBoundingClientRect();
+    const p = toDoc(ev.clientX - rect.left, ev.clientY - rect.top);
+    return {
+      x: p.x,
+      y: p.y,
+      pressure: ev.pressure ?? 0,
+      tiltX: ev.tiltX ?? 0,
+      tiltY: ev.tiltY ?? 0,
+      pointerType: ev.pointerType ?? 'mouse',
+    };
+  };
+  const insideDoc = (p: { x: number; y: number }) => {
     const { doc } = engineRef.current;
     return p.x >= 0 && p.y >= 0 && p.x <= doc.w && p.y <= doc.h;
   };
@@ -197,7 +200,7 @@ const CanvasStage = forwardRef<StageHandle, Props>(function CanvasStage(
     : 'none';
 
   return (
-    <div ref={boxRef} className="dotgrid relative min-h-0 flex-1 overflow-hidden bg-ink-950">
+    <div ref={boxRef} className="dotgrid relative min-h-0 flex-1 touch-none overflow-hidden bg-ink-950">
       <canvas
         ref={cvRef}
         className="absolute inset-0 h-full w-full touch-none select-none"
@@ -213,34 +216,56 @@ const CanvasStage = forwardRef<StageHandle, Props>(function CanvasStage(
             dragRef.current = { lx: e.clientX, ly: e.clientY };
             return;
           }
-          const { sx, sy } = toScreen(e);
-          onDown(toDoc(sx, sy));
+          onDown(sampleFrom(e.nativeEvent));
         }}
         onPointerMove={(e) => {
-          const { sx, sy } = toScreen(e);
-          const p = toDoc(sx, sy);
-          cursorBus.set(p.x, p.y, insideDoc(p));
-          updateRing(sx, sy);
-          if (dragRef.current) {
-            onPanBy(e.clientX - dragRef.current.lx, e.clientY - dragRef.current.ly);
-            dragRef.current = { lx: e.clientX, ly: e.clientY };
-            return;
+          // Canetas de alta taxa (S Pen, mesas 240Hz+) entregam várias amostras
+          // por frame via coalesced events — consumimos todas para preservar
+          // cada detalhe do traço em vez de só a última amostra.
+          const native = e.nativeEvent;
+          let evs: PointerEvent[] = [];
+          if (typeof native.getCoalescedEvents === 'function') {
+            try {
+              evs = native.getCoalescedEvents();
+            } catch {
+              evs = [];
+            }
           }
-          onMove(p);
+          const list = evs.length ? evs : [native];
+          for (const ev of list) {
+            const rect = cvRef.current!.getBoundingClientRect();
+            const sx = ev.clientX - rect.left;
+            const sy = ev.clientY - rect.top;
+            const p = toDoc(sx, sy);
+            cursorBus.set(p.x, p.y, insideDoc(p), ev.pointerType ?? 'mouse', ev.pressure ?? 0);
+            updateRing(sx, sy);
+            if (dragRef.current) {
+              onPanBy(ev.clientX - dragRef.current.lx, ev.clientY - dragRef.current.ly);
+              dragRef.current = { lx: ev.clientX, ly: ev.clientY };
+              continue;
+            }
+            onMove({
+              x: p.x,
+              y: p.y,
+              pressure: ev.pressure ?? 0,
+              tiltX: ev.tiltX ?? 0,
+              tiltY: ev.tiltY ?? 0,
+              pointerType: ev.pointerType ?? 'mouse',
+            });
+          }
         }}
         onPointerUp={(e) => {
           if (dragRef.current) {
             dragRef.current = null;
             return;
           }
-          const { sx, sy } = toScreen(e);
-          onUp(toDoc(sx, sy));
+          onUp(sampleFrom(e.nativeEvent));
         }}
         onPointerCancel={() => {
           dragRef.current = null;
         }}
         onPointerLeave={() => {
-          cursorBus.set(0, 0, false);
+          cursorBus.set(0, 0, false, '', 0);
           updateRing(0, 0, true);
         }}
       />

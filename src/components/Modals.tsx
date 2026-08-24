@@ -181,6 +181,18 @@ export function KeysModal({ onClose }: { onClose(): void }) {
       width="max-w-[560px]"
     >
       <div className="tz-scroll max-h-[62vh] overflow-y-auto px-5 py-4">
+        <div className="mb-4 rounded-lg border border-aqua-500/30 bg-aqua-500/8 px-3.5 py-3">
+          <h3 className="font-display text-[10.5px] font-bold uppercase tracking-[0.2em] text-aqua-300">
+            Caneta, S Pen e mesas digitalizadoras
+          </h3>
+          <p className="mt-1.5 text-[11px] leading-relaxed text-ink-300">
+            A pressão real do dispositivo controla a espessura do traço automaticamente no modo
+            <span className="mx-1 rounded bg-ink-700 px-1 py-px font-mono text-[9.5px] text-aqua-300">Auto</span>
+            — encoste a caneta na tela (Samsung S Pen, Wacom, Huion, iPad…) e o medidor de pressão
+            aparece na barra de status. Inclinando a caneta, o lápis e o bico texturizado alargam,
+            como grafite de verdade. Com mouse, a pressão é simulada pela velocidade do gesto.
+          </p>
+        </div>
         {SHORTCUTS.map((group) => (
           <div key={group.group} className="mb-4 last:mb-0">
             <h3 className="mb-2 font-display text-[10.5px] font-bold uppercase tracking-[0.2em] text-ember-400">

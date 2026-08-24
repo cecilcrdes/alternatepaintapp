@@ -10,16 +10,17 @@ export interface BrushSpec {
   dab?: boolean;
   dabAlpha?: number;
   rim?: boolean;
+  shapable?: boolean; // aceita formatos de bico (chato, caligráfico…)
   defaultSize: number;
 }
 
 export const BRUSHES: Record<ToolId, BrushSpec> = {
-  pen:      { id: 'pen',      label: 'Caneta',     hotkey: 'B', brushy: true,  defaultSize: 10 },
+  pen:      { id: 'pen',      label: 'Caneta',     hotkey: 'B', brushy: true,  shapable: true, defaultSize: 10 },
   pencil:   { id: 'pencil',   label: 'Lápis',      hotkey: 'L', brushy: true,  defaultSize: 8 },
-  marker:   { id: 'marker',   label: 'Marcador',   hotkey: 'M', brushy: true,  defaultSize: 22 },
+  marker:   { id: 'marker',   label: 'Marcador',   hotkey: 'M', brushy: true,  shapable: true, defaultSize: 22 },
   water:    { id: 'water',    label: 'Aquarela',   hotkey: 'A', brushy: true,  dab: true, dabAlpha: 0.22, rim: true, defaultSize: 30 },
   airbrush: { id: 'airbrush', label: 'Aerógrafo',  hotkey: 'S', brushy: true,  dab: true, dabAlpha: 0.085, defaultSize: 44 },
-  eraser:   { id: 'eraser',   label: 'Borracha',   hotkey: 'E', brushy: true,  defaultSize: 26 },
+  eraser:   { id: 'eraser',   label: 'Borracha',   hotkey: 'E', brushy: true,  shapable: true, defaultSize: 26 },
   line:     { id: 'line',     label: 'Reta',       hotkey: 'R', brushy: true,  defaultSize: 6 },
   fill:     { id: 'fill',     label: 'Balde',      hotkey: 'G', brushy: false, defaultSize: 0 },
   picker:   { id: 'picker',   label: 'Conta-gotas', hotkey: 'I', brushy: false, defaultSize: 0 },
@@ -28,6 +29,51 @@ export const BRUSHES: Record<ToolId, BrushSpec> = {
 
 export const TOOL_ORDER: ToolId[] = [
   'pen', 'pencil', 'marker', 'water', 'airbrush', 'eraser', 'line', 'fill', 'picker', 'pan',
+];
+
+/* ---------- amostra de ponteiro (mesa digitalizadora / S Pen / mouse / toque) ---------- */
+export interface Sample {
+  x: number;         // coordenada no documento
+  y: number;
+  pressure: number;  // 0..1 reportado pelo dispositivo
+  tiltX: number;     // inclinação em graus (-90..90)
+  tiltY: number;
+  pointerType: string; // 'pen' | 'mouse' | 'touch'
+}
+
+/* ---------- formatos de bico ---------- */
+export type ShapeId = 'round' | 'flat' | 'square' | 'calligraphy' | 'textured';
+
+export interface ShapeSpec {
+  id: ShapeId;
+  label: string;
+  hint: string;
+  hasAngle: boolean;
+  hasAspect: boolean;
+}
+
+export const SHAPES: ShapeSpec[] = [
+  { id: 'round',       label: 'Redondo',     hint: 'Traço vetorial suave, espessura uniforme na seção.', hasAngle: false, hasAspect: false },
+  { id: 'flat',        label: 'Chato',       hint: 'Bico elíptico que acompanha a direção do gesto.', hasAngle: true, hasAspect: true },
+  { id: 'square',      label: 'Quadrado',    hint: 'Bico quadrado que gira com o traço — cantos marcados.', hasAngle: true, hasAspect: false },
+  { id: 'calligraphy', label: 'Caligráfico', hint: 'Pena fixa em ângulo constante, como lettering com bico chanfrado.', hasAngle: true, hasAspect: true },
+  { id: 'textured',    label: 'Texturizado', hint: 'Grão de papel seco, com falhas naturais de pigmento.', hasAngle: false, hasAspect: false },
+];
+
+export interface ShapeCfg {
+  shape: ShapeId;
+  angle: number;  // radianos
+  aspect: number; // 0..1 (estreiteza do bico)
+}
+
+/* ---------- modos de sensibilidade à pressão ---------- */
+export type PressureMode = 'auto' | 'pen' | 'velocity' | 'fixed';
+
+export const PRESSURE_MODES: { id: PressureMode; label: string; hint: string }[] = [
+  { id: 'auto',     label: 'Auto',    hint: 'Pressão real da caneta quando detectada (S Pen, Wacom, Huion…); simulação por velocidade no mouse.' },
+  { id: 'pen',      label: 'Caneta',  hint: 'Usa sempre a pressão reportada pelo dispositivo.' },
+  { id: 'velocity', label: 'Velocid.', hint: 'Simula a pressão pela velocidade do gesto — ideal para mouse.' },
+  { id: 'fixed',    label: 'Fixa',    hint: 'Espessura constante, sem variação.' },
 ];
 
 export interface Layer {
@@ -136,4 +182,8 @@ export const TIPS: string[] = [
   'Ctrl+S exporta sua arte em PNG na hora.',
   'Balde com tolerância alta alcança áreas irregulares.',
   'Ctrl+0 reenquadra a tela inteira num toque.',
+  'Com S Pen ou mesa digitalizadora, a pressão real da caneta controla a espessura do traço.',
+  'Incline a caneta para alargar o traço do lápis, como grafite de verdade.',
+  'O formato Caligráfico mantém o bico em ângulo fixo — perfeito para lettering.',
+  'O bico Chato acompanha a direção do gesto, como um pincel de cerdas achatadas.',
 ];

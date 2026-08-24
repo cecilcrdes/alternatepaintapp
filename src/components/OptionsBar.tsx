@@ -1,10 +1,10 @@
 import { useEffect, useRef } from 'react';
 import type { CSSProperties } from 'react';
-import type { ToolId } from '../lib/types';
-import { BRUSHES } from '../lib/types';
+import type { PressureMode, ShapeId, ToolId } from '../lib/types';
+import { BRUSHES, PRESSURE_MODES, SHAPES } from '../lib/types';
 
 function Slider({
-  label, value, min, max, unit = '', onChange, width = 'w-48',
+  label, value, min, max, unit = '', onChange, width = 'w-44',
 }: {
   label: string;
   value: number;
@@ -16,8 +16,8 @@ function Slider({
 }) {
   const pct = ((value - min) / (max - min)) * 100;
   return (
-    <label className={`flex ${width} items-center gap-2`}>
-      <span className="w-[76px] shrink-0 text-right text-[10.5px] font-medium text-ink-400">{label}</span>
+    <label className={`flex ${width} shrink-0 items-center gap-2`}>
+      <span className="w-[72px] shrink-0 text-right text-[10.5px] font-medium text-ink-400">{label}</span>
       <input
         type="range"
         className="tz-range min-w-0 flex-1"
@@ -34,22 +34,72 @@ function Slider({
   );
 }
 
+export function ShapeIcon({ id, size = 15 }: { id: ShapeId; size?: number }) {
+  const common = { width: size, height: size, viewBox: '0 0 24 24', 'aria-hidden': true as const };
+  switch (id) {
+    case 'round':
+      return <svg {...common}><circle cx="12" cy="12" r="7" fill="currentColor" /></svg>;
+    case 'flat':
+      return (
+        <svg {...common}>
+          <ellipse cx="12" cy="12" rx="9" ry="4.2" fill="currentColor" transform="rotate(-38 12 12)" />
+        </svg>
+      );
+    case 'square':
+      return (
+        <svg {...common}>
+          <rect x="7.2" y="7.2" width="9.6" height="9.6" fill="currentColor" transform="rotate(45 12 12)" />
+        </svg>
+      );
+    case 'calligraphy':
+      return (
+        <svg {...common}>
+          <rect x="3.5" y="10" width="17" height="4.4" rx="2.2" fill="currentColor" transform="rotate(-52 12 12)" />
+        </svg>
+      );
+    case 'textured':
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="12" r="7.5" fill="currentColor" opacity="0.35" />
+          <circle cx="9.4" cy="10.2" r="1.6" fill="currentColor" />
+          <circle cx="14.6" cy="9.4" r="1.2" fill="currentColor" />
+          <circle cx="13.4" cy="14.4" r="1.7" fill="currentColor" />
+          <circle cx="8.8" cy="14" r="1" fill="currentColor" />
+        </svg>
+      );
+  }
+}
+
+function GroupLabel({ children }: { children: string }) {
+  return (
+    <span className="shrink-0 text-[9.5px] font-semibold uppercase tracking-[0.14em] text-ink-500">{children}</span>
+  );
+}
+
 export default function OptionsBar({
-  tool, size, opacity, stab, pressure, tolerance, color,
-  onSize, onOpacity, onStab, onPressure, onTolerance,
+  tool, size, opacity, stab, pressureMode, tolerance, color,
+  shape, shapeAngle, shapeAspect,
+  onSize, onOpacity, onStab, onPressureMode, onTolerance,
+  onShape, onShapeAngle, onShapeAspect,
 }: {
   tool: ToolId;
   size: number;
   opacity: number;
   stab: number;
-  pressure: boolean;
+  pressureMode: PressureMode;
   tolerance: number;
   color: string;
+  shape: ShapeId;
+  shapeAngle: number;
+  shapeAspect: number;
   onSize(v: number): void;
   onOpacity(v: number): void;
   onStab(v: number): void;
-  onPressure(v: boolean): void;
+  onPressureMode(v: PressureMode): void;
   onTolerance(v: number): void;
+  onShape(v: ShapeId): void;
+  onShapeAngle(v: number): void;
+  onShapeAspect(v: number): void;
 }) {
   const spec = BRUSHES[tool];
   const prevRef = useRef<HTMLCanvasElement>(null);
@@ -71,8 +121,10 @@ export default function OptionsBar({
     ctx.stroke();
   }, [color, size, opacity, tool]);
 
+  const activeShape = SHAPES.find((s) => s.id === shape) ?? SHAPES[0];
+
   return (
-    <div className="flex h-11 shrink-0 items-center gap-5 overflow-x-auto border-b border-ink-800 bg-ink-900 px-4 tz-scroll">
+    <div className="flex h-11 shrink-0 items-center gap-4 overflow-x-auto border-b border-ink-800 bg-ink-900 px-4 tz-scroll">
       <span className="flex shrink-0 items-center gap-2 font-display text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-300">
         <span className="h-1.5 w-1.5 rounded-full bg-ember-500" />
         {spec.label}
@@ -85,20 +137,67 @@ export default function OptionsBar({
           {tool !== 'line' && (
             <>
               <Slider label="Estabilizador" value={stab} min={0} max={20} onChange={onStab} />
-              {tool !== 'eraser' && (
-                <button
-                  type="button"
-                  onClick={() => onPressure(!pressure)}
-                  title="Variação de espessura pela velocidade do traço"
-                  className={`flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[10.5px] font-medium transition-all active:scale-95 ${
-                    pressure
-                      ? 'border-aqua-500/50 bg-aqua-500/10 text-aqua-300'
-                      : 'border-ink-600 bg-ink-800 text-ink-400 hover:text-ink-200'
-                  }`}
-                >
-                  <span className={`h-1.5 w-1.5 rounded-full transition-colors ${pressure ? 'bg-aqua-400' : 'bg-ink-500'}`} />
-                  Pressão
-                </button>
+
+              {/* sensibilidade à pressão */}
+              <div className="flex shrink-0 items-center gap-2">
+                <GroupLabel>Pressão</GroupLabel>
+                <div className="flex items-center rounded-md border border-ink-600 bg-ink-800 p-0.5">
+                  {PRESSURE_MODES.map((m) => {
+                    const active = pressureMode === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        title={m.hint}
+                        onClick={() => onPressureMode(m.id)}
+                        className={`rounded px-2 py-1 text-[10px] font-semibold transition-all duration-150 active:scale-95 ${
+                          active
+                            ? 'bg-ink-600 text-aqua-300 shadow-[inset_0_0_0_1px_rgba(63,181,168,0.4)]'
+                            : 'text-ink-400 hover:text-ink-200'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* formato do bico */}
+          {spec.shapable && (
+            <>
+              <span className="h-5 w-px shrink-0 bg-ink-700" />
+              <div className="flex shrink-0 items-center gap-2">
+                <GroupLabel>Bico</GroupLabel>
+                <div className="flex items-center gap-0.5 rounded-md border border-ink-600 bg-ink-800 p-0.5">
+                  {SHAPES.map((sh) => {
+                    const active = shape === sh.id;
+                    return (
+                      <button
+                        key={sh.id}
+                        type="button"
+                        title={sh.hint}
+                        aria-pressed={active}
+                        onClick={() => onShape(sh.id)}
+                        className={`grid h-7 w-7 place-items-center rounded transition-all duration-150 active:scale-90 ${
+                          active
+                            ? 'bg-ink-600 text-ember-300 shadow-[inset_0_0_0_1px_rgba(239,159,46,0.4)]'
+                            : 'text-ink-400 hover:text-ink-100'
+                        }`}
+                      >
+                        <ShapeIcon id={sh.id} />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              {activeShape.hasAngle && (
+                <Slider label="Ângulo" value={shapeAngle} min={0} max={180} unit="°" onChange={onShapeAngle} width="w-36" />
+              )}
+              {activeShape.hasAspect && (
+                <Slider label="Abertura" value={shapeAspect} min={10} max={100} unit="%" onChange={onShapeAspect} width="w-36" />
               )}
             </>
           )}

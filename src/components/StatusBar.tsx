@@ -1,9 +1,21 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { cursorBus } from '../lib/bus';
 import { TIPS } from '../lib/types';
+import { clamp } from '../lib/color';
 import { ISpark } from './Icon';
 
 const pad = (n: number) => String(Math.max(0, Math.round(n))).padStart(4, '0');
+
+const POINTER_LABEL: Record<string, string> = {
+  pen: 'caneta',
+  touch: 'toque',
+  mouse: 'mouse',
+};
+const POINTER_DOT: Record<string, string> = {
+  pen: 'bg-aqua-400',
+  touch: 'bg-ember-400',
+  mouse: 'bg-ink-400',
+};
 
 export default function StatusBar({
   zoom, toolLabel, brushSize, brushy, onOpenKeys,
@@ -33,6 +45,32 @@ export default function StatusBar({
       <span className="text-ink-300">
         {toolLabel}{brushy ? <span className="text-ink-500"> · {brushSize}px</span> : null}
       </span>
+
+      {cursor.pointer && (
+        <>
+          <span className="h-3 w-px bg-ink-700" />
+          <span
+            title="Dispositivo de entrada detectado"
+            className={`flex items-center gap-1.5 ${cursor.pointer === 'pen' ? 'text-aqua-300' : 'text-ink-400'}`}
+          >
+            <span className={`h-1.5 w-1.5 rounded-full ${POINTER_DOT[cursor.pointer] ?? 'bg-ink-400'}`} />
+            {POINTER_LABEL[cursor.pointer] ?? cursor.pointer}
+          </span>
+          {cursor.pointer === 'pen' && (
+            <span title="Pressão reportada pela caneta" className="flex items-center gap-1.5">
+              <span className="relative h-1 w-14 overflow-hidden rounded-full bg-ink-700">
+                <span
+                  className="absolute inset-y-0 left-0 rounded-full bg-aqua-400 transition-[width] duration-75 ease-out"
+                  style={{ width: `${Math.round(clamp(cursor.pressure, 0, 1) * 100)}%` }}
+                />
+              </span>
+              <span className="w-7 tabular-nums text-ink-500">
+                {Math.round(clamp(cursor.pressure, 0, 1) * 100)}
+              </span>
+            </span>
+          )}
+        </>
+      )}
 
       <span className="flex-1" />
 
