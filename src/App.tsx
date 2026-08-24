@@ -1,5 +1,614 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import CanvasStage from './components/CanvasStage';
+import type { Pt } from './components/CanvasStage';
+import TopBar from './components/TopBar';
+import ToolRail from './components/ToolRail';
+import OptionsBar from './components/OptionsBar';
+import ColorPanel from './components/ColorPanel';
+import LayersPanel from './components/LayersPanel';
+import StatusBar from './components/StatusBar';
+import { KeysModal, NewFileModal } from './components/Modals';
+import type { DocMeta, EngineState, Layer, StageHandle, ToolId } from './lib/types';
+import { BRUSHES } from './lib/types';
+import { clamp, rgbToHex } from './lib/color';
+import { buildStroke, compositeDoc, downloadDataUrl, floodFill, layerThumb, makeCanvas, uid } from './lib/engine';
+import type { StrokePoint } from './lib/engine';
+
+/* ------------------------------------------------------------------ */
+
+interface StrokeState {
+  canvas: HTMLCanvasElement;
+  erase: boolean;
+  kind: 'free' | 'line';
+  layerId: string;
+  before: ImageData;
+  seed: number;
+  points: StrokePoint[];
+  raw: { x: number; y: number; t: number }[];
+  lastSmooth: { x: number; y: number; t: number } | null;
+  vel: number;
+}
+
+interface HistoryEntry {
+  layerId: string;
+  before: ImageData;
+  after: ImageData;
+}
+
+interface ToastItem {
+  id: number;
+  msg: string;
+}
+
+const DEFAULT_RECENT = [
+  '#201f24', '#5b5650', '#c8c2b4', '#ffffff',
+  '#e5674f', '#ef9f2e', '#f7d154', '#7cb85c',
+  '#3fb5a8', '#4f8fe0', '#8f6fe8', '#e86fa4',
+];
+
+function makeLayer(name: string, w: number, h: number): Layer {
+  return { id: uid(), name, visible: true, opacity: 1, blend: 'source-over', canvas: makeCanvas(w, h), thumb: '' };
+}
+
+function createEngine(doc: DocMeta): EngineState {
+  return { doc, layers: [], zoom: 0.5, pan: { x: 80, y: 60 }, flat: makeCanvas(doc.w, doc.h), stroke: null, dirty: true };
+}
+
+/* ------------------------------------------------------------------ */
+
 export default function App() {
+  /* ---------- estado do documento ---------- */
+  const [doc, setDoc] = useState<DocMeta>({ w: 1280, h: 800, bg: '#ffffff' });
+  const [layers, setLayers] = useState<Layer[]>(() => [makeLayer('Camada 1', 1280, 800)]);
+  const [activeId, setActiveId] = useState<string>(() => '');
+  const [docRev, setDocRev] = useState(0);
+
+  const [tool, setTool] = useState<ToolId>('pen');
+  const [color, setColor] = useState('#201f24');
+  const [recent, setRecent] = useState<string[]>(DEFAULT_RECENT);
+  const [size, setSize] = useState(12);
+  const [opacity, setOpacity] = useState(100);
+  const [stab, setStab] = useState(7);
+  const [pressure, setPressure] = useState(true);
+  const [tolerance, setTolerance] = useState(32);
+
+  const [zoom, setZoom] = useState(0.5);
+  const [spaceDown, setSpaceDown] = useState(false);
+  const [stroking, setStroking] = useState(false);
+  const [modal, setModal] = useState<null | 'new' | 'keys'>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [histVersion, setHistVersion] = useState(0);
+
+  const stageRef = useRef<StageHandle>(null);
+  const engineRef = useRef<EngineState>(undefined as unknown as EngineState);
+  if (!engineRef.current) {
+    engineRef.current = createEngine({ w: 1280, h: 800, bg: '#ffffff' });
+  }
+  const strokeRef = useRef<StrokeState | null>(null);
+  const undoRef = useRef<HistoryEntry[]>([]);
+  const redoRef = useRef<HistoryEntry[]>([]);
+  const altToolRef = useRef<ToolId | null>(null);
+  const toastSeq = useRef(0);
+
+  // refs espelho para handlers estáveis
+  const toolRef = useRef(tool); toolRef.current = tool;
+  const colorRef = useRef(color); colorRef.current = color;
+  const sizeRef = useRef(size); sizeRef.current = size;
+  const opacityRef = useRef(opacity); opacityRef.current = opacity;
+  const stabRef = useRef(stab); stabRef.current = stab;
+  const pressureRef = useRef(pressure); pressureRef.current = pressure;
+  const toleranceRef = useRef(tolerance); toleranceRef.current = tolerance;
+  const activeIdRef = useRef(activeId); activeIdRef.current = activeId;
+  const layersRef = useRef(layers); layersRef.current = layers;
+  const docRef = useRef(doc); docRef.current = doc;
+
+  // seleciona a primeira camada na montagem
+  useEffect(() => {
+    if (!activeId && layers.length) setActiveId(layers[0].id);
+  }, [activeId, layers]);
+
+  // sincroniza o motor com o estado
+  useEffect(() => {
+    const e = engineRef.current;
+    e.layers = layers;
+    e.doc = doc;
+    e.zoom = zoom;
+    e.dirty = true;
+  }, [layers, doc, zoom]);
+
+  const historyCap = useMemo(() => clamp(Math.floor(150e6 / (doc.w * doc.h * 8)), 4, 30), [doc]);
+
+  /* ---------- utilidades ---------- */
+  const toast = (msg: string, ttl = 2600) => {
+    const id = ++toastSeq.current;
+    setToasts((t) => [...t.slice(-3), { id, msg }]);
+    window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), ttl);
+  };
+
+  const pushRecent = (c: string) =>
+    setRecent((r) => [c, ...r.filter((x) => x !== c)].slice(0, 12));
+
+  const refreshThumb = (id: string) =>
+    setLayers((ls) => ls.map((l) => (l.id === id ? { ...l, thumb: layerThumb(l.canvas) } : l)));
+
+  const bump = () => setHistVersion((v) => v + 1);
+
+  const pushHistory = (entry: HistoryEntry) => {
+    undoRef.current.push(entry);
+    if (undoRef.current.length > historyCap) undoRef.current.shift();
+    redoRef.current = [];
+    bump();
+  };
+
+  /* ---------- motor de traço ---------- */
+  const rebuildStroke = () => {
+    const s = strokeRef.current;
+    if (!s) return;
+    const ctx = s.canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, s.canvas.width, s.canvas.height);
+    const t = toolRef.current;
+    buildStroke(ctx, s.points, BRUSHES[t], t === 'eraser' ? '#000000' : colorRef.current, sizeRef.current, s.seed);
+    engineRef.current.dirty = true;
+  };
+
+  const handleDown = (pt: Pt) => {
+    const t = toolRef.current;
+    const d = docRef.current;
+    if (t === 'picker') { pickAt(pt); return; }
+    if (t === 'fill') { fillAt(pt); return; }
+    if (t === 'pan') return;
+
+    const layer = layersRef.current.find((l) => l.id === activeIdRef.current);
+    if (!layer) return;
+    if (!layer.visible) { toast('A camada ativa está oculta — reative o olho para pintar.'); return; }
+
+    const sc = makeCanvas(d.w, d.h);
+    const before = layer.canvas.getContext('2d')!.getImageData(0, 0, d.w, d.h);
+    strokeRef.current = {
+      canvas: sc,
+      erase: t === 'eraser',
+      kind: t === 'line' ? 'line' : 'free',
+      layerId: layer.id,
+      before,
+      seed: (Math.random() * 1e9) | 0,
+      points: [{ x: pt.x, y: pt.y, w: 1 }],
+      raw: [{ x: pt.x, y: pt.y, t: performance.now() }],
+      lastSmooth: null,
+      vel: 0,
+    };
+    engineRef.current.stroke = { canvas: sc, erase: t === 'eraser', opacity: opacityRef.current / 100 };
+    rebuildStroke();
+    setStroking(true);
+  };
+
+  const handleMove = (pt: Pt) => {
+    const s = strokeRef.current;
+    if (!s) return;
+
+    if (s.kind === 'line') {
+      s.points = [s.points[0], { x: pt.x, y: pt.y, w: 1 }];
+      rebuildStroke();
+      return;
+    }
+
+    const now = performance.now();
+    s.raw.push({ x: pt.x, y: pt.y, t: now });
+
+    // estabilizador: média dos últimos K pontos crus
+    const K = Math.max(1, stabRef.current + 1);
+    const win = s.raw.slice(-K);
+    let sx = 0, sy = 0;
+    for (const p of win) { sx += p.x; sy += p.y; }
+    sx /= win.length;
+    sy /= win.length;
+
+    const prev = s.lastSmooth ?? { x: sx, y: sy, t: now };
+    const dist = Math.hypot(sx - prev.x, sy - prev.y);
+    if (dist < 0.35) return;
+
+    // pressão simulada pela velocidade
+    const dt = Math.max(1, now - prev.t);
+    s.vel = s.vel * 0.72 + ((dist / dt) * 1000) * 0.28;
+    let w = 1;
+    if (pressureRef.current && toolRef.current !== 'eraser') {
+      const tn = clamp((s.vel - 60) / 840, 0, 1);
+      w = Math.max(0.18, 1 - tn * 0.8);
+    }
+    s.lastSmooth = { x: sx, y: sy, t: now };
+    s.points.push({ x: sx, y: sy, w });
+    rebuildStroke();
+  };
+
+  const handleUp = () => {
+    const s = strokeRef.current;
+    if (!s) return;
+    strokeRef.current = null;
+    engineRef.current.stroke = null;
+    setStroking(false);
+
+    const layer = layersRef.current.find((l) => l.id === s.layerId);
+    if (layer) {
+      const lctx = layer.canvas.getContext('2d')!;
+      lctx.save();
+      lctx.globalAlpha = opacityRef.current / 100;
+      if (s.erase) lctx.globalCompositeOperation = 'destination-out';
+      lctx.drawImage(s.canvas, 0, 0);
+      lctx.restore();
+      const after = lctx.getImageData(0, 0, layer.canvas.width, layer.canvas.height);
+      pushHistory({ layerId: layer.id, before: s.before, after });
+      refreshThumb(layer.id);
+      if (!s.erase) pushRecent(colorRef.current);
+    }
+    engineRef.current.dirty = true;
+  };
+
+  // aerógrafo continua borrifando com a mão parada
+  useEffect(() => {
+    if (!stroking || toolRef.current !== 'airbrush') return;
+    const id = window.setInterval(() => {
+      const s = strokeRef.current;
+      if (!s || s.kind !== 'free') return;
+      const last = s.points[s.points.length - 1];
+      const jx = last.x + (Math.random() - 0.5) * sizeRef.current * 0.18;
+      const jy = last.y + (Math.random() - 0.5) * sizeRef.current * 0.18;
+      s.points.push({ x: jx, y: jy, w: last.w });
+      s.raw.push({ x: jx, y: jy, t: performance.now() });
+      rebuildStroke();
+    }, 34);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stroking]);
+
+  /* ---------- conta-gotas e balde ---------- */
+  const pickAt = (pt: Pt) => {
+    const e = engineRef.current;
+    const x = Math.floor(pt.x);
+    const y = Math.floor(pt.y);
+    if (x < 0 || y < 0 || x >= e.doc.w || y >= e.doc.h) return;
+    compositeDoc(e.flat, e.doc, layersRef.current, null);
+    const px = e.flat.getContext('2d')!.getImageData(x, y, 1, 1).data;
+    if (px[3] === 0) { toast('Área transparente — nada para capturar.'); return; }
+    const hex = rgbToHex(px[0], px[1], px[2]);
+    setColor(hex);
+    pushRecent(hex);
+  };
+
+  const fillAt = (pt: Pt) => {
+    const layer = layersRef.current.find((l) => l.id === activeIdRef.current);
+    if (!layer) return;
+    if (!layer.visible) { toast('A camada ativa está oculta.'); return; }
+    const lctx = layer.canvas.getContext('2d')!;
+    const before = lctx.getImageData(0, 0, layer.canvas.width, layer.canvas.height);
+    const changed = floodFill(layer.canvas, pt.x, pt.y, colorRef.current, toleranceRef.current);
+    if (!changed) return;
+    const after = lctx.getImageData(0, 0, layer.canvas.width, layer.canvas.height);
+    pushHistory({ layerId: layer.id, before, after });
+    refreshThumb(layer.id);
+    pushRecent(colorRef.current);
+    engineRef.current.dirty = true;
+  };
+
+  /* ---------- histórico ---------- */
+  const undo = () => {
+    const entry = undoRef.current.pop();
+    if (!entry) return;
+    const layer = layersRef.current.find((l) => l.id === entry.layerId);
+    if (!layer) { toast('A camada desse passo não existe mais.'); bump(); return; }
+    layer.canvas.getContext('2d')!.putImageData(entry.before, 0, 0);
+    redoRef.current.push(entry);
+    refreshThumb(layer.id);
+    engineRef.current.dirty = true;
+    bump();
+  };
+
+  const redo = () => {
+    const entry = redoRef.current.pop();
+    if (!entry) return;
+    const layer = layersRef.current.find((l) => l.id === entry.layerId);
+    if (!layer) { toast('A camada desse passo não existe mais.'); bump(); return; }
+    layer.canvas.getContext('2d')!.putImageData(entry.after, 0, 0);
+    undoRef.current.push(entry);
+    refreshThumb(layer.id);
+    engineRef.current.dirty = true;
+    bump();
+  };
+
+  /* ---------- camadas ---------- */
+  const addLayer = () => {
+    if (layers.length >= 24) { toast('Limite de 24 camadas atingido.'); return; }
+    const d = docRef.current;
+    const nl = makeLayer(`Camada ${layers.length + 1}`, d.w, d.h);
+    const idx = layers.findIndex((l) => l.id === activeId) + 1;
+    const next = [...layers];
+    next.splice(idx, 0, nl);
+    setLayers(next);
+    setActiveId(nl.id);
+    toast(`“${nl.name}” criada acima da ativa.`);
+  };
+
+  const duplicateLayer = () => {
+    const src = layers.find((l) => l.id === activeId);
+    if (!src) return;
+    const nl = makeLayer(`${src.name} cópia`, src.canvas.width, src.canvas.height);
+    nl.canvas.getContext('2d')!.drawImage(src.canvas, 0, 0);
+    nl.opacity = src.opacity;
+    nl.blend = src.blend;
+    nl.visible = src.visible;
+    nl.thumb = layerThumb(nl.canvas);
+    const idx = layers.findIndex((l) => l.id === src.id) + 1;
+    const next = [...layers];
+    next.splice(idx, 0, nl);
+    setLayers(next);
+    setActiveId(nl.id);
+  };
+
+  const deleteLayer = () => {
+    if (layers.length <= 1) return;
+    const idx = layers.findIndex((l) => l.id === activeId);
+    const next = layers.filter((l) => l.id !== activeId);
+    setLayers(next);
+    setActiveId(next[Math.min(Math.max(idx, 0), next.length - 1)].id);
+  };
+
+  const moveLayer = (id: string, dir: -1 | 1) => {
+    const idx = layers.findIndex((l) => l.id === id);
+    const to = idx + dir;
+    if (idx < 0 || to < 0 || to >= layers.length) return;
+    const next = [...layers];
+    [next[idx], next[to]] = [next[to], next[idx]];
+    setLayers(next);
+  };
+
+  const mergeDown = () => {
+    const idx = layers.findIndex((l) => l.id === activeId);
+    if (idx <= 0) return;
+    const top = layers[idx];
+    const bottom = layers[idx - 1];
+    const bctx = bottom.canvas.getContext('2d')!;
+    bctx.save();
+    bctx.globalAlpha = top.opacity;
+    bctx.globalCompositeOperation = (top.blend as GlobalCompositeOperation) || 'source-over';
+    bctx.drawImage(top.canvas, 0, 0);
+    bctx.restore();
+    setLayers(layers.filter((l) => l.id !== top.id));
+    setActiveId(bottom.id);
+    refreshThumb(bottom.id);
+    toast(`“${top.name}” mesclada em “${bottom.name}”.`);
+  };
+
+  const patchLayer = (id: string, patch: Partial<Layer>) =>
+    setLayers((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)));
+
+  /* ---------- zoom / navegação ---------- */
+  const zoomAt = (target: number, cx: number, cy: number) => {
+    const e = engineRef.current;
+    const z = clamp(target, 0.02, 16);
+    const docX = (cx - e.pan.x) / e.zoom;
+    const docY = (cy - e.pan.y) / e.zoom;
+    e.pan.x = cx - docX * z;
+    e.pan.y = cy - docY * z;
+    e.zoom = z;
+    e.dirty = true;
+    setZoom(z);
+  };
+
+  const zoomStep = (f: number) => {
+    const v = stageRef.current?.viewSize() ?? { w: 800, h: 600 };
+    zoomAt(engineRef.current.zoom * f, v.w / 2, v.h / 2);
+  };
+
+  /* ---------- arquivo ---------- */
+  const exportImage = (fmt: 'png' | 'jpeg') => {
+    const d = docRef.current;
+    const c = makeCanvas(d.w, d.h);
+    const dd: DocMeta = fmt === 'jpeg' && d.bg === 'transparent' ? { ...d, bg: '#ffffff' } : d;
+    compositeDoc(c, dd, layersRef.current, null);
+    const n = new Date();
+    const p2 = (x: number) => String(x).padStart(2, '0');
+    const name = `traco-${n.getFullYear()}${p2(n.getMonth() + 1)}${p2(n.getDate())}-${p2(n.getHours())}${p2(n.getMinutes())}`;
+    downloadDataUrl(c.toDataURL(fmt === 'png' ? 'image/png' : 'image/jpeg', 0.92), `${name}.${fmt === 'png' ? 'png' : 'jpg'}`);
+    toast(fmt === 'png' ? 'PNG exportado — confira seus downloads.' : 'JPG exportado com fundo branco.');
+  };
+
+  const createDoc = ({ w, h, bg }: { w: number; h: number; bg: string }) => {
+    const nl = makeLayer('Camada 1', w, h);
+    const nd: DocMeta = { w, h, bg };
+    strokeRef.current = null;
+    engineRef.current.stroke = null;
+    setStroking(false);
+    setDoc(nd);
+    setLayers([nl]);
+    setActiveId(nl.id);
+    undoRef.current = [];
+    redoRef.current = [];
+    bump();
+    const e = engineRef.current;
+    e.doc = nd;
+    e.layers = [nl];
+    e.flat = makeCanvas(w, h);
+    e.dirty = true;
+    setDocRev((r) => r + 1);
+    setModal(null);
+    toast(`Tela ${w} × ${h} criada. Bom traço!`);
+  };
+
+  /* ---------- teclado ---------- */
+  const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  keyRef.current = (e: KeyboardEvent) => {
+    const target = e.target as HTMLElement | null;
+    const inField = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
+
+    if (e.key === 'Escape') { setModal(null); return; }
+    if (inField) return;
+
+    if (e.code === 'Space') { setSpaceDown(true); e.preventDefault(); return; }
+    if (e.key === 'Alt') {
+      e.preventDefault();
+      if (altToolRef.current === null && toolRef.current !== 'picker') {
+        altToolRef.current = toolRef.current;
+        setTool('picker');
+      }
+      return;
+    }
+
+    const k = e.key.toLowerCase();
+    if (e.ctrlKey || e.metaKey) {
+      if (k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+      if (k === 'y') { e.preventDefault(); redo(); return; }
+      if (k === 's') { e.preventDefault(); exportImage('png'); return; }
+      if (k === '0') { e.preventDefault(); stageRef.current?.fit(); return; }
+      if (k === '1') { e.preventDefault(); const v = stageRef.current?.viewSize() ?? { w: 800, h: 600 }; zoomAt(1, v.w / 2, v.h / 2); return; }
+      if (k === '=' || k === '+') { e.preventDefault(); zoomStep(1.25); return; }
+      if (k === '-') { e.preventDefault(); zoomStep(1 / 1.25); return; }
+      return;
+    }
+
+    if (k === '[') { setSize((s) => clamp(s - (s > 20 ? 4 : 2), 1, 200)); return; }
+    if (k === ']') { setSize((s) => clamp(s + (s >= 20 ? 4 : 2), 1, 200)); return; }
+    if (k === '?') { setModal('keys'); return; }
+
+    const byKey = Object.values(BRUSHES).find((b) => b.hotkey.toLowerCase() === k);
+    if (byKey) setTool(byKey.id);
+  };
+
+  const keyUpRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  keyUpRef.current = (e: KeyboardEvent) => {
+    if (e.code === 'Space') setSpaceDown(false);
+    if (e.key === 'Alt' && altToolRef.current !== null) {
+      setTool(altToolRef.current);
+      altToolRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => keyRef.current(e);
+    const up = (e: KeyboardEvent) => keyUpRef.current(e);
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+    };
+  }, []);
+
+  // boas-vindas
+  useEffect(() => {
+    const id = window.setTimeout(
+      () => toast('Bem-vindo ao Traço! Arraste para pintar · Ctrl+roda dá zoom · Espaço move a tela.', 5200),
+      500,
+    );
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /* ---------- render ---------- */
+  const spec = BRUSHES[tool];
+
   return (
-    <div/>
+    <div className="flex h-full flex-col overflow-hidden bg-ink-950 font-ui text-ink-100">
+      <TopBar
+        doc={doc}
+        zoom={zoom}
+        canUndo={undoRef.current.length > 0}
+        canRedo={redoRef.current.length > 0}
+        onNew={() => setModal('new')}
+        onUndo={undo}
+        onRedo={redo}
+        onZoomIn={() => zoomStep(1.25)}
+        onZoomOut={() => zoomStep(1 / 1.25)}
+        onFit={() => stageRef.current?.fit()}
+        onActual={() => {
+          const v = stageRef.current?.viewSize() ?? { w: 800, h: 600 };
+          zoomAt(1, v.w / 2, v.h / 2);
+        }}
+        onExport={exportImage}
+        onKeys={() => setModal('keys')}
+      />
+
+      <div className="flex min-h-0 flex-1">
+        <ToolRail tool={tool} brushSize={size} onTool={setTool} />
+
+        <main className="flex min-w-0 flex-1 flex-col">
+          <OptionsBar
+            tool={tool}
+            size={size}
+            opacity={opacity}
+            stab={stab}
+            pressure={pressure}
+            tolerance={tolerance}
+            color={color}
+            onSize={setSize}
+            onOpacity={setOpacity}
+            onStab={setStab}
+            onPressure={setPressure}
+            onTolerance={setTolerance}
+          />
+          <CanvasStage
+            ref={stageRef}
+            engineRef={engineRef}
+            docRev={docRev}
+            tool={tool}
+            brushSize={size}
+            spaceDown={spaceDown}
+            onDown={handleDown}
+            onMove={handleMove}
+            onUp={handleUp}
+            onZoomAt={(f, cx, cy) => zoomAt(engineRef.current.zoom * f, cx, cy)}
+            onPanBy={(dx, dy) => {
+              const e = engineRef.current;
+              e.pan.x += dx;
+              e.pan.y += dy;
+              e.dirty = true;
+            }}
+            onFitSync={setZoom}
+          />
+        </main>
+
+        <aside className="tz-scroll flex w-[276px] shrink-0 flex-col overflow-y-auto border-l border-ink-800 bg-ink-900">
+          <ColorPanel color={color} recent={recent} onChange={setColor} />
+          <LayersPanel
+            layers={layers}
+            activeId={activeId}
+            onSelect={setActiveId}
+            onAdd={addLayer}
+            onDuplicate={duplicateLayer}
+            onDelete={deleteLayer}
+            onMove={moveLayer}
+            onMergeDown={mergeDown}
+            onToggleVis={(id) => patchLayer(id, { visible: !layers.find((l) => l.id === id)?.visible })}
+            onOpacity={(id, v) => patchLayer(id, { opacity: v })}
+            onBlend={(id, v) => patchLayer(id, { blend: v })}
+            onRename={(id, name) => patchLayer(id, { name })}
+          />
+        </aside>
+      </div>
+
+      <StatusBar
+        zoom={zoom}
+        toolLabel={spec.label}
+        brushSize={size}
+        brushy={spec.brushy}
+        onOpenKeys={() => setModal('keys')}
+      />
+
+      {modal === 'new' && <NewFileModal onClose={() => setModal(null)} onCreate={createDoc} />}
+      {modal === 'keys' && <KeysModal onClose={() => setModal(null)} />}
+
+      {/* toasts */}
+      <div className="pointer-events-none fixed bottom-10 right-4 z-[60] flex flex-col items-end gap-2">
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            className="anim-toast flex items-center gap-2.5 rounded-lg border border-ink-600 bg-ink-800/95 px-3.5 py-2.5 text-xs text-ink-100 shadow-[0_8px_30px_rgba(0,0,0,0.5)]"
+          >
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ember-400" />
+            {t.msg}
+          </div>
+        ))}
+      </div>
+
+      {/* mantém o TS ciente das versões de histórico */}
+      <span className="hidden">{histVersion}</span>
+    </div>
   );
 }
