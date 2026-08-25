@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import type { Prefs, PressureMode } from '../lib/types';
 import { PRESSURE_MODES } from '../lib/types';
 import { Slider } from './OptionsBar';
-import { IDroplet, ISliders, IUndo } from './Icon';
+import { IDownload, IDroplet, ISliders, IUndo } from './Icon';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -78,12 +78,13 @@ function Segmented<T extends string>({
 }
 
 export default function SettingsPanel({
-  prefs, onPatch, onReset, onClearRecent,
+  prefs, onPatch, onReset, onClearRecent, onOpenApk,
 }: {
   prefs: Prefs;
   onPatch(patch: Partial<Prefs>): void;
   onReset(): void;
   onClearRecent(): void;
+  onOpenApk(): void;
 }) {
   return (
     <section className="px-3 pb-4 pt-3">
@@ -172,6 +173,13 @@ export default function SettingsPanel({
       </Section>
 
       <Section title="App & APK">
+        <button
+          type="button"
+          onClick={onOpenApk}
+          className="mb-2.5 flex h-9 w-full items-center justify-center gap-2 rounded-md bg-ember-500 text-[11px] font-bold text-ink-950 shadow-[0_2px_14px_rgba(239,159,46,0.3)] transition-all hover:bg-ember-400 active:scale-95"
+        >
+          <IDownload size={14} /> Gerar APK — passo a passo (PWABuilder)
+        </button>
         {(() => {
           const ua = navigator.userAgent;
           const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -211,9 +219,8 @@ export default function SettingsPanel({
                 </li>
                 <li>O app roda em tela cheia e fica disponível offline.</li>
                 <li>
-                  Para um <strong className="text-ink-100">APK de teste</strong>, cole a URL publicada no{' '}
-                  <strong className="text-ink-100">PWABuilder.com</strong> e baixe o pacote Android — veja o guia{' '}
-                  <code className="rounded bg-ink-750 px-1 py-0.5 font-mono text-[9.5px] text-ember-300">APK.md</code>.
+                  Para um <strong className="text-ink-100">APK de teste</strong>, use o botão acima — ele abre o
+                  passo a passo com o PWABuilder e os comandos prontos para copiar.
                 </li>
               </ol>
             </div>

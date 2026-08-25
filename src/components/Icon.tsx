@@ -158,6 +158,12 @@ export const IGrid = (p: P) => (
     <rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" />
   </I>
 );
+export const IExternal = (p: P) => (
+  <I {...p}>
+    <path d="M15 3h6v6" /><path d="M10 14 21 3" />
+    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+  </I>
+);
 export const ISliders = (p: P) => (
   <I {...p}>
     <path d="M4 21v-7" /><path d="M4 10V3" /><path d="M12 21v-9" /><path d="M12 8V3" />

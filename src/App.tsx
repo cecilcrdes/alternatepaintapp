@@ -8,7 +8,7 @@ import LayersPanel from './components/LayersPanel';
 import TexturesPanel from './components/TexturesPanel';
 import SettingsPanel from './components/SettingsPanel';
 import StatusBar from './components/StatusBar';
-import { KeysModal, NewFileModal } from './components/Modals';
+import { ApkModal, KeysModal, NewFileModal } from './components/Modals';
 import type { DocMeta, EngineState, Layer, Prefs, PressureMode, Sample, ShapeId, StageHandle, ToolId } from './lib/types';
 import { BRUSHES, DEFAULT_PREFS } from './lib/types';
 import { clamp, isHex, rgbToHex } from './lib/color';
@@ -116,7 +116,7 @@ export default function App() {
   const [zoom, setZoom] = useState(0.5);
   const [spaceDown, setSpaceDown] = useState(false);
   const [stroking, setStroking] = useState(false);
-  const [modal, setModal] = useState<null | 'new' | 'keys'>(null);
+  const [modal, setModal] = useState<null | 'new' | 'keys' | 'apk'>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [histVersion, setHistVersion] = useState(0);
   const [sideTab, setSideTab] = useState<'cor' | 'camadas' | 'texturas' | 'ajustes'>('cor');
@@ -872,6 +872,7 @@ export default function App() {
                   onPatch={patchPrefs}
                   onReset={resetPrefs}
                   onClearRecent={clearRecent}
+                  onOpenApk={() => setModal('apk')}
                 />
               </div>
             )}
@@ -910,6 +911,7 @@ export default function App() {
 
       {modal === 'new' && <NewFileModal onClose={() => setModal(null)} onCreate={createDoc} />}
       {modal === 'keys' && <KeysModal onClose={() => setModal(null)} />}
+      {modal === 'apk' && <ApkModal onClose={() => setModal(null)} />}
 
       {/* toasts */}
       <div className="pointer-events-none fixed bottom-[calc(5.4rem+env(safe-area-inset-bottom))] right-3 z-[60] flex max-w-[86vw] flex-col items-end gap-2 md:bottom-10 md:right-4">

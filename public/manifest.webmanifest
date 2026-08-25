@@ -11,6 +11,7 @@
   "theme_color": "#131211",
   "lang": "pt-BR",
   "categories": ["graphics-design", "productivity"],
+  "prefer_related_applications": false,
   "icons": [
     {
       "src": "/icons/icon.svg",
