@@ -12,6 +12,8 @@ interface Props {
   tool: ToolId;
   brushSize: number;
   spaceDown: boolean;
+  canvasShadow: boolean;
+  pixelGrid: boolean;
   onDown(s: Sample): void;
   onMove(s: Sample): void;
   onUp(s: Sample): void;
@@ -21,7 +23,7 @@ interface Props {
 }
 
 const CanvasStage = forwardRef<StageHandle, Props>(function CanvasStage(
-  { engineRef, docRev, tool, brushSize, spaceDown, onDown, onMove, onUp, onZoomAt, onPanBy, onFitSync },
+  { engineRef, docRev, tool, brushSize, spaceDown, canvasShadow, pixelGrid, onDown, onMove, onUp, onZoomAt, onPanBy, onFitSync },
   ref,
 ) {
   const boxRef = useRef<HTMLDivElement>(null);
@@ -29,6 +31,13 @@ const CanvasStage = forwardRef<StageHandle, Props>(function CanvasStage(
   const ringRef = useRef<HTMLDivElement>(null);
   const checkerRef = useRef<CanvasPattern | null>(null);
   const dragRef = useRef<{ lx: number; ly: number } | null>(null);
+  // o loop rAF captura o primeiro `draw`, então lemos as preferências por ref
+  const viewPropsRef = useRef({ canvasShadow, pixelGrid });
+  viewPropsRef.current = { canvasShadow, pixelGrid };
+
+  useEffect(() => {
+    engineRef.current.dirty = true;
+  }, [canvasShadow, pixelGrid, engineRef]);
 
   const draw = () => {
     const cv = cvRef.current;
@@ -61,16 +70,35 @@ const CanvasStage = forwardRef<StageHandle, Props>(function CanvasStage(
       ctx.fillStyle = checkerRef.current;
       ctx.fillRect(0, 0, doc.w, doc.h);
     }
+    const vp = viewPropsRef.current;
     ctx.save();
-    const zc = Math.max(zoom, 0.2);
-    ctx.shadowColor = 'rgba(0,0,0,0.5)';
-    ctx.shadowBlur = 26 / zc;
-    ctx.shadowOffsetY = 10 / zc;
+    if (vp.canvasShadow) {
+      const zc = Math.max(zoom, 0.2);
+      ctx.shadowColor = 'rgba(0,0,0,0.5)';
+      ctx.shadowBlur = 26 / zc;
+      ctx.shadowOffsetY = 10 / zc;
+    }
     ctx.drawImage(eng.flat, 0, 0);
     ctx.restore();
     ctx.strokeStyle = 'rgba(0,0,0,0.45)';
     ctx.lineWidth = 1 / zoom;
     ctx.strokeRect(0, 0, doc.w, doc.h);
+
+    // grade de pixels em zoom alto (uma única passada de caminho)
+    if (vp.pixelGrid && zoom >= 6 && doc.w + doc.h <= 6000) {
+      ctx.beginPath();
+      for (let x = 1; x < doc.w; x++) {
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, doc.h);
+      }
+      for (let y = 1; y < doc.h; y++) {
+        ctx.moveTo(0, y);
+        ctx.lineTo(doc.w, y);
+      }
+      ctx.strokeStyle = 'rgba(20,18,16,0.14)';
+      ctx.lineWidth = 1 / zoom;
+      ctx.stroke();
+    }
     ctx.restore();
   };
 

@@ -152,6 +152,18 @@ export const ICheck = (p: P) => (
 export const ISpark = (p: P) => (
   <I {...p}><path d="M12 2.5c.55 4.2 1.9 6.55 9.5 9.5-7.6 2.95-8.95 5.3-9.5 9.5-.55-4.2-1.9-6.55-9.5-9.5 7.6-2.95 8.95-5.3 9.5-9.5Z" /></I>
 );
+export const IGrid = (p: P) => (
+  <I {...p}>
+    <rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" />
+    <rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" />
+  </I>
+);
+export const ISliders = (p: P) => (
+  <I {...p}>
+    <path d="M4 21v-7" /><path d="M4 10V3" /><path d="M12 21v-9" /><path d="M12 8V3" />
+    <path d="M20 21v-5" /><path d="M20 12V3" /><path d="M1 14h6" /><path d="M9 8h6" /><path d="M17 16h6" />
+  </I>
+);
 export const ILayers = (p: P) => (
   <I {...p}>
     <path d="m12 2 8.5 4.72L12 11.5 3.5 6.72Z" />

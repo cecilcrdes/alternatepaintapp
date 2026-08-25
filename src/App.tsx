@@ -5,13 +5,17 @@ import ToolRail from './components/ToolRail';
 import OptionsBar from './components/OptionsBar';
 import ColorPanel from './components/ColorPanel';
 import LayersPanel from './components/LayersPanel';
+import TexturesPanel from './components/TexturesPanel';
+import SettingsPanel from './components/SettingsPanel';
 import StatusBar from './components/StatusBar';
 import { KeysModal, NewFileModal } from './components/Modals';
-import type { DocMeta, EngineState, Layer, PressureMode, Sample, ShapeId, StageHandle, ToolId } from './lib/types';
-import { BRUSHES } from './lib/types';
-import { clamp, rgbToHex } from './lib/color';
+import type { DocMeta, EngineState, Layer, Prefs, PressureMode, Sample, ShapeId, StageHandle, ToolId } from './lib/types';
+import { BRUSHES, DEFAULT_PREFS } from './lib/types';
+import { clamp, isHex, rgbToHex } from './lib/color';
 import { buildStroke, compositeDoc, downloadDataUrl, floodFill, layerThumb, makeCanvas, uid } from './lib/engine';
-import type { StrokePoint } from './lib/engine';
+import type { StrokePoint, StrokeTexture } from './lib/engine';
+import { getTextureTile } from './lib/textures';
+import { IDroplet, IGrid, ILayers, ISliders } from './components/Icon';
 
 /* ------------------------------------------------------------------ */
 
@@ -56,6 +60,31 @@ function createEngine(doc: DocMeta): EngineState {
   return { doc, layers: [], zoom: 0.5, pan: { x: 80, y: 60 }, flat: makeCanvas(doc.w, doc.h), stroke: null, dirty: true };
 }
 
+const PREFS_KEY = 'traco:prefs:v1';
+const RECENT_KEY = 'traco:recent:v1';
+
+function loadPrefs(): Prefs {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (raw) return { ...DEFAULT_PREFS, ...(JSON.parse(raw) as Partial<Prefs>) };
+  } catch { /* prefs corrompidas — usa padrão */ }
+  return DEFAULT_PREFS;
+}
+
+function loadRecent(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw) as unknown;
+      if (Array.isArray(arr)) {
+        const valid = arr.filter((x): x is string => typeof x === 'string' && isHex(x));
+        if (valid.length) return valid.slice(0, 12);
+      }
+    }
+  } catch { /* recentes inválidas — usa padrão */ }
+  return DEFAULT_RECENT;
+}
+
 /* ------------------------------------------------------------------ */
 
 export default function App() {
@@ -65,13 +94,14 @@ export default function App() {
   const [activeId, setActiveId] = useState<string>(() => '');
   const [docRev, setDocRev] = useState(0);
 
+  const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
   const [tool, setTool] = useState<ToolId>('pen');
   const [color, setColor] = useState('#201f24');
-  const [recent, setRecent] = useState<string[]>(DEFAULT_RECENT);
+  const [recent, setRecent] = useState<string[]>(loadRecent);
   const [size, setSize] = useState(12);
   const [opacity, setOpacity] = useState(100);
-  const [stab, setStab] = useState(7);
-  const [pressureMode, setPressureMode] = useState<PressureMode>('auto');
+  const [stab, setStab] = useState(() => prefs.defStab);
+  const [pressureMode, setPressureMode] = useState<PressureMode>(() => prefs.defPressure);
   const [shape, setShape] = useState<ShapeId>('round');
   const [shapeAngle, setShapeAngle] = useState(45);
   const [shapeAspect, setShapeAspect] = useState(40);
@@ -83,6 +113,7 @@ export default function App() {
   const [modal, setModal] = useState<null | 'new' | 'keys'>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [histVersion, setHistVersion] = useState(0);
+  const [sideTab, setSideTab] = useState<'cor' | 'camadas' | 'texturas' | 'ajustes'>('cor');
 
   const stageRef = useRef<StageHandle>(null);
   const engineRef = useRef<EngineState>(undefined as unknown as EngineState);
@@ -95,6 +126,8 @@ export default function App() {
   const altToolRef = useRef<ToolId | null>(null);
   const toastSeq = useRef(0);
   const penToastRef = useRef(false);
+  const mouseToastRef = useRef(false);
+  const prefsRef = useRef(prefs); prefsRef.current = prefs;
 
   // refs espelho para handlers estáveis
   const toolRef = useRef(tool); toolRef.current = tool;
@@ -137,6 +170,30 @@ export default function App() {
   const pushRecent = (c: string) =>
     setRecent((r) => [c, ...r.filter((x) => x !== c)].slice(0, 12));
 
+  /* ---------- preferências persistidas ---------- */
+  useEffect(() => {
+    try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* armazenamento indisponível */ }
+  }, [prefs]);
+  useEffect(() => {
+    try { localStorage.setItem(RECENT_KEY, JSON.stringify(recent)); } catch { /* armazenamento indisponível */ }
+  }, [recent]);
+
+  const patchPrefs = (patch: Partial<Prefs>) => {
+    setPrefs((p) => ({ ...p, ...patch }));
+    if (patch.defStab !== undefined) setStab(patch.defStab);
+    if (patch.defPressure !== undefined) setPressureMode(patch.defPressure);
+  };
+  const resetPrefs = () => {
+    setPrefs(DEFAULT_PREFS);
+    setStab(DEFAULT_PREFS.defStab);
+    setPressureMode(DEFAULT_PREFS.defPressure);
+    toast('Preferências restauradas.');
+  };
+  const clearRecent = () => {
+    setRecent(DEFAULT_RECENT);
+    toast('Cores recentes limpas.');
+  };
+
   const refreshThumb = (id: string) =>
     setLayers((ls) => ls.map((l) => (l.id === id ? { ...l, thumb: layerThumb(l.canvas) } : l)));
 
@@ -156,6 +213,18 @@ export default function App() {
     const ctx = s.canvas.getContext('2d')!;
     ctx.clearRect(0, 0, s.canvas.width, s.canvas.height);
     const t = toolRef.current;
+    const pf = prefsRef.current;
+    let tex: StrokeTexture | undefined;
+    if (pf.textureId !== 'none') {
+      const tile = getTextureTile(pf.textureId);
+      if (tile) {
+        tex = {
+          tile,
+          intensity: clamp(pf.textureIntensity, 0, 100) / 100,
+          scale: clamp(pf.textureScale, 50, 250) / 100,
+        };
+      }
+    }
     buildStroke(
       ctx, s.points, BRUSHES[t],
       t === 'eraser' ? '#000000' : colorRef.current,
@@ -165,6 +234,7 @@ export default function App() {
         angle: (shapeAngleRef.current * Math.PI) / 180,
         aspect: shapeAspectRef.current / 100,
       },
+      tex,
     );
     engineRef.current.dirty = true;
   };
@@ -179,6 +249,10 @@ export default function App() {
     if (smp.pointerType === 'pen' && !penToastRef.current) {
       penToastRef.current = true;
       toast('Caneta detectada — pressão real ativada no traço.');
+    }
+    if (smp.pointerType === 'mouse' && !mouseToastRef.current) {
+      mouseToastRef.current = true;
+      toast('Pintura com mouse ativa — a velocidade do gesto simula a pressão.', 3600);
     }
 
     const layer = layersRef.current.find((l) => l.id === activeIdRef.current);
@@ -221,7 +295,10 @@ export default function App() {
     s.raw.push({ x: smp.x, y: smp.y, t: now });
 
     // estabilizador: média dos últimos K pontos crus
-    const K = Math.max(1, stabRef.current + 1);
+    // (com "suavizar mouse" ativo, mouse/toque ganham janela maior)
+    const pf = prefsRef.current;
+    const extra = pf.mouseSmooth && s.pointerType !== 'pen' ? 4 : 0;
+    const K = Math.max(1, stabRef.current + 1 + extra);
     const win = s.raw.slice(-K);
     let sx = 0, sy = 0;
     for (const p of win) { sx += p.x; sy += p.y; }
@@ -243,19 +320,20 @@ export default function App() {
 
     let w = 1;
     const mode = pressureModeRef.current;
+    const minW = clamp(pf.minStroke, 10, 100) / 100;
     if (t !== 'eraser' && mode !== 'fixed') {
       const isPen = s.pointerType === 'pen';
       const useHardware = isPen && (mode === 'auto' || mode === 'pen');
       if (useHardware) {
         // curva quase linear com piso, para o traço nunca sumir de leve
-        w = 0.12 + 0.88 * s.pSm;
+        w = minW + (1 - minW) * s.pSm;
       } else if (mode === 'auto' || mode === 'velocity') {
         // simulação pela velocidade do gesto (mouse / toque)
         const tn = clamp((s.vel - 60) / 840, 0, 1);
-        w = Math.max(0.18, 1 - tn * 0.8);
+        w = 1 - tn * (1 - minW);
       } else {
         // modo "caneta" sem caneta: usa a pressão bruta reportada
-        w = 0.12 + 0.88 * s.pSm;
+        w = minW + (1 - minW) * s.pSm;
       }
     }
 
@@ -458,8 +536,9 @@ export default function App() {
     const n = new Date();
     const p2 = (x: number) => String(x).padStart(2, '0');
     const name = `traco-${n.getFullYear()}${p2(n.getMonth() + 1)}${p2(n.getDate())}-${p2(n.getHours())}${p2(n.getMinutes())}`;
-    downloadDataUrl(c.toDataURL(fmt === 'png' ? 'image/png' : 'image/jpeg', 0.92), `${name}.${fmt === 'png' ? 'png' : 'jpg'}`);
-    toast(fmt === 'png' ? 'PNG exportado — confira seus downloads.' : 'JPG exportado com fundo branco.');
+    const q = clamp(prefsRef.current.jpegQuality, 50, 100) / 100;
+    downloadDataUrl(c.toDataURL(fmt === 'png' ? 'image/png' : 'image/jpeg', q), `${name}.${fmt === 'png' ? 'png' : 'jpg'}`);
+    toast(fmt === 'png' ? 'PNG exportado — confira seus downloads.' : `JPG exportado com fundo branco (${Math.round(q * 100)}% de qualidade).`);
   };
 
   const createDoc = ({ w, h, bg }: { w: number; h: number; bg: string }) => {
@@ -507,7 +586,7 @@ export default function App() {
     if (e.ctrlKey || e.metaKey) {
       if (k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
       if (k === 'y') { e.preventDefault(); redo(); return; }
-      if (k === 's') { e.preventDefault(); exportImage('png'); return; }
+      if (k === 's') { e.preventDefault(); exportImage(prefsRef.current.exportFormat); return; }
       if (k === '0') { e.preventDefault(); stageRef.current?.fit(); return; }
       if (k === '1') { e.preventDefault(); const v = stageRef.current?.viewSize() ?? { w: 800, h: 600 }; zoomAt(1, v.w / 2, v.h / 2); return; }
       if (k === '=' || k === '+') { e.preventDefault(); zoomStep(1.25); return; }
@@ -608,6 +687,8 @@ export default function App() {
             tool={tool}
             brushSize={size}
             spaceDown={spaceDown}
+            canvasShadow={prefs.canvasShadow}
+            pixelGrid={prefs.pixelGrid}
             onDown={handleDown}
             onMove={handleMove}
             onUp={handleUp}
@@ -622,22 +703,85 @@ export default function App() {
           />
         </main>
 
-        <aside className="tz-scroll flex w-[276px] shrink-0 flex-col overflow-y-auto border-l border-ink-800 bg-ink-900">
-          <ColorPanel color={color} recent={recent} onChange={setColor} />
-          <LayersPanel
-            layers={layers}
-            activeId={activeId}
-            onSelect={setActiveId}
-            onAdd={addLayer}
-            onDuplicate={duplicateLayer}
-            onDelete={deleteLayer}
-            onMove={moveLayer}
-            onMergeDown={mergeDown}
-            onToggleVis={(id) => patchLayer(id, { visible: !layers.find((l) => l.id === id)?.visible })}
-            onOpacity={(id, v) => patchLayer(id, { opacity: v })}
-            onBlend={(id, v) => patchLayer(id, { blend: v })}
-            onRename={(id, name) => patchLayer(id, { name })}
-          />
+        <aside className="flex w-[276px] shrink-0 flex-col border-l border-ink-800 bg-ink-900">
+          {/* abas do painel lateral */}
+          <div className="flex shrink-0 border-b border-ink-800">
+            {([
+              { id: 'cor', label: 'Cor', Icon: IDroplet },
+              { id: 'camadas', label: 'Camadas', Icon: ILayers },
+              { id: 'texturas', label: 'Texturas', Icon: IGrid },
+              { id: 'ajustes', label: 'Ajustes', Icon: ISliders },
+            ] as const).map(({ id, label, Icon }) => {
+              const active = sideTab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setSideTab(id)}
+                  aria-pressed={active}
+                  className={`relative flex flex-1 flex-col items-center gap-0.5 pb-2 pt-2.5 transition-colors duration-150 ${
+                    active ? 'text-ember-300' : 'text-ink-500 hover:bg-ink-850 hover:text-ink-200'
+                  }`}
+                >
+                  <Icon size={14} />
+                  <span className="text-[9px] font-bold uppercase tracking-[0.08em]">{label}</span>
+                  <span
+                    className={`absolute inset-x-2 bottom-0 h-[2px] rounded-t bg-ember-500 transition-transform duration-200 ${
+                      active ? 'scale-x-100' : 'scale-x-0'
+                    }`}
+                  />
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-hidden">
+            {sideTab === 'cor' && (
+              <div className="tz-scroll h-full overflow-y-auto">
+                <ColorPanel color={color} recent={recent} onChange={setColor} />
+              </div>
+            )}
+            {sideTab === 'camadas' && (
+              <LayersPanel
+                layers={layers}
+                activeId={activeId}
+                onSelect={setActiveId}
+                onAdd={addLayer}
+                onDuplicate={duplicateLayer}
+                onDelete={deleteLayer}
+                onMove={moveLayer}
+                onMergeDown={mergeDown}
+                onToggleVis={(id) => patchLayer(id, { visible: !layers.find((l) => l.id === id)?.visible })}
+                onOpacity={(id, v) => patchLayer(id, { opacity: v })}
+                onBlend={(id, v) => patchLayer(id, { blend: v })}
+                onRename={(id, name) => patchLayer(id, { name })}
+              />
+            )}
+            {sideTab === 'texturas' && (
+              <div className="tz-scroll h-full overflow-y-auto">
+                <TexturesPanel
+                  textureId={prefs.textureId}
+                  scale={prefs.textureScale}
+                  intensity={prefs.textureIntensity}
+                  color={color}
+                  brushSize={size}
+                  onTexture={(id) => patchPrefs({ textureId: id })}
+                  onScale={(v) => patchPrefs({ textureScale: v })}
+                  onIntensity={(v) => patchPrefs({ textureIntensity: v })}
+                />
+              </div>
+            )}
+            {sideTab === 'ajustes' && (
+              <div className="tz-scroll h-full overflow-y-auto">
+                <SettingsPanel
+                  prefs={prefs}
+                  onPatch={patchPrefs}
+                  onReset={resetPrefs}
+                  onClearRecent={clearRecent}
+                />
+              </div>
+            )}
+          </div>
         </aside>
       </div>
 
@@ -646,6 +790,7 @@ export default function App() {
         toolLabel={spec.label}
         brushSize={size}
         brushy={spec.brushy}
+        showTips={prefs.showTips}
         onOpenKeys={() => setModal('keys')}
       />
 

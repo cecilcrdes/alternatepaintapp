@@ -42,7 +42,7 @@ export default function LayersPanel({
   };
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col px-3 pb-3 pt-3">
+    <section className="flex h-full min-h-0 flex-col px-3 pb-3 pt-3">
       <h2 className="mb-2 flex items-center gap-2 font-display text-[10.5px] font-bold uppercase tracking-[0.2em] text-ink-400">
         <ILayers size={12} className="text-ember-400" />
         Camadas

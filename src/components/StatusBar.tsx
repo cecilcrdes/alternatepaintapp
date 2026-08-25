@@ -18,12 +18,13 @@ const POINTER_DOT: Record<string, string> = {
 };
 
 export default function StatusBar({
-  zoom, toolLabel, brushSize, brushy, onOpenKeys,
+  zoom, toolLabel, brushSize, brushy, showTips, onOpenKeys,
 }: {
   zoom: number;
   toolLabel: string;
   brushSize: number;
   brushy: boolean;
+  showTips: boolean;
   onOpenKeys(): void;
 }) {
   const cursor = useSyncExternalStore(cursorBus.subscribe, cursorBus.get);
@@ -74,10 +75,12 @@ export default function StatusBar({
 
       <span className="flex-1" />
 
-      <span key={tipIdx} className="anim-swap hidden items-center gap-1.5 text-ink-500 lg:flex">
-        <ISpark size={10} className="shrink-0 text-ember-400" />
-        <span className="truncate font-ui text-[10px]">{TIPS[tipIdx]}</span>
-      </span>
+      {showTips && (
+        <span key={tipIdx} className="anim-swap hidden items-center gap-1.5 text-ink-500 lg:flex">
+          <ISpark size={10} className="shrink-0 text-ember-400" />
+          <span className="truncate font-ui text-[10px]">{TIPS[tipIdx]}</span>
+        </span>
+      )}
 
       <span className="h-3 w-px bg-ink-700" />
       <button

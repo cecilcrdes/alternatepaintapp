@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react';
 import type { PressureMode, ShapeId, ToolId } from '../lib/types';
 import { BRUSHES, PRESSURE_MODES, SHAPES } from '../lib/types';
 
-function Slider({
+export function Slider({
   label, value, min, max, unit = '', onChange, width = 'w-44',
 }: {
   label: string;

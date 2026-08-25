@@ -114,6 +114,36 @@ export interface StageHandle {
   viewSize(): { w: number; h: number };
 }
 
+export interface Prefs {
+  defStab: number;            // estabilizador padrão ao abrir o app
+  defPressure: PressureMode;  // modo de pressão padrão
+  mouseSmooth: boolean;       // suavização extra para traços de mouse/toque
+  minStroke: number;          // largura mínima (% do tamanho) na pressão por velocidade
+  textureId: string;          // 'none' ou id da textura ativa
+  textureScale: number;       // 50..250 (%)
+  textureIntensity: number;   // 0..100 (%)
+  canvasShadow: boolean;      // sombra projetada da tela
+  pixelGrid: boolean;         // grade de pixels em zoom alto
+  showTips: boolean;          // dicas rotativas na barra de status
+  exportFormat: 'png' | 'jpeg';
+  jpegQuality: number;        // 50..100
+}
+
+export const DEFAULT_PREFS: Prefs = {
+  defStab: 7,
+  defPressure: 'auto',
+  mouseSmooth: true,
+  minStroke: 18,
+  textureId: 'none',
+  textureScale: 100,
+  textureIntensity: 65,
+  canvasShadow: true,
+  pixelGrid: true,
+  showTips: true,
+  exportFormat: 'png',
+  jpegQuality: 92,
+};
+
 export const BLEND_MODES: { id: string; label: string }[] = [
   { id: 'source-over', label: 'Normal' },
   { id: 'multiply',    label: 'Multiplicar' },

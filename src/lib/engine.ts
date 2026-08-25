@@ -7,6 +7,13 @@ export interface StrokePoint {
   w: number; // multiplicador de largura (pressão/velocidade)
 }
 
+/** Textura aplicada ao traço: o alfa do tile remove tinta (destination-out). */
+export interface StrokeTexture {
+  tile: HTMLCanvasElement;
+  intensity: number; // 0..1
+  scale: number;     // 0.5..2.5
+}
+
 let seq = 0;
 export const uid = (): string => `${Date.now().toString(36)}${(seq++).toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
 
@@ -43,6 +50,7 @@ export function buildStroke(
   size: number,
   seed = 7,
   shape?: ShapeCfg,
+  texture?: StrokeTexture,
 ) {
   if (!pts.length) return;
   ctx.save();
@@ -111,49 +119,55 @@ export function buildStroke(
       ctx.lineTo(jx(pts.length - 1), jy(pts.length - 1));
       ctx.stroke();
     }
-    ctx.restore();
-    return;
   }
-
   // ---------- formatos de bico: carimbos ao longo do caminho ----------
-  if (shape && shape.shape !== 'round' && brush.id !== 'line') {
+  else if (shape && shape.shape !== 'round' && brush.id !== 'line') {
     stampDabs(ctx, pts, size, color, shape.shape, shape.angle, shape.aspect, seed);
-    ctx.restore();
-    return;
+  }
+  // ---------- traço suave com largura variável (caneta / marcador / reta) ----------
+  else {
+    ctx.strokeStyle = color;
+    if (pts.length === 1) {
+      dot(ctx, pts[0].x, pts[0].y, Math.max(0.5, size * pts[0].w) / 2, color);
+    } else if (pts.length === 2) {
+      ctx.lineWidth = Math.max(0.5, (size * (pts[0].w + pts[1].w)) / 2);
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      ctx.lineTo(pts[1].x, pts[1].y);
+      ctx.stroke();
+    } else {
+      let pm = { x: pts[0].x, y: pts[0].y };
+      for (let i = 1; i < pts.length - 1; i++) {
+        const m = { x: (pts[i].x + pts[i + 1].x) / 2, y: (pts[i].y + pts[i + 1].y) / 2 };
+        ctx.lineWidth = Math.max(0.5, size * pts[i].w);
+        ctx.beginPath();
+        ctx.moveTo(pm.x, pm.y);
+        ctx.quadraticCurveTo(pts[i].x, pts[i].y, m.x, m.y);
+        ctx.stroke();
+        pm = m;
+      }
+      const last = pts[pts.length - 1];
+      ctx.lineWidth = Math.max(0.5, size * last.w);
+      ctx.beginPath();
+      ctx.moveTo(pm.x, pm.y);
+      ctx.lineTo(last.x, last.y);
+      ctx.stroke();
+    }
   }
 
-  // ---------- traço suave com largura variável (caneta / marcador / reta) ----------
-  ctx.strokeStyle = color;
-  if (pts.length === 1) {
-    dot(ctx, pts[0].x, pts[0].y, Math.max(0.5, size * pts[0].w) / 2, color);
-    ctx.restore();
-    return;
+  // ---------- passe de textura: o grão "come" parte da tinta ----------
+  if (texture && texture.intensity > 0) {
+    const pat = ctx.createPattern(texture.tile, 'repeat');
+    if (pat) {
+      if (texture.scale !== 1) pat.setTransform(new DOMMatrix().scale(texture.scale));
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.globalAlpha = texture.intensity;
+      ctx.fillStyle = pat;
+      ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+    }
   }
-  if (pts.length === 2) {
-    ctx.lineWidth = Math.max(0.5, (size * (pts[0].w + pts[1].w)) / 2);
-    ctx.beginPath();
-    ctx.moveTo(pts[0].x, pts[0].y);
-    ctx.lineTo(pts[1].x, pts[1].y);
-    ctx.stroke();
-    ctx.restore();
-    return;
-  }
-  let pm = { x: pts[0].x, y: pts[0].y };
-  for (let i = 1; i < pts.length - 1; i++) {
-    const m = { x: (pts[i].x + pts[i + 1].x) / 2, y: (pts[i].y + pts[i + 1].y) / 2 };
-    ctx.lineWidth = Math.max(0.5, size * pts[i].w);
-    ctx.beginPath();
-    ctx.moveTo(pm.x, pm.y);
-    ctx.quadraticCurveTo(pts[i].x, pts[i].y, m.x, m.y);
-    ctx.stroke();
-    pm = m;
-  }
-  const last = pts[pts.length - 1];
-  ctx.lineWidth = Math.max(0.5, size * last.w);
-  ctx.beginPath();
-  ctx.moveTo(pm.x, pm.y);
-  ctx.lineTo(last.x, last.y);
-  ctx.stroke();
   ctx.restore();
 }
 
