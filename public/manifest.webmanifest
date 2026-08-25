@@ -1,0 +1,28 @@
+{
+  "name": "Traço Studio — Pintura Digital",
+  "short_name": "Traço",
+  "description": "App de pintura digital com camadas, estabilizador de traço, pressão real de caneta (S Pen e mesas digitalizadoras), texturas e exportação PNG/JPG.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#131211",
+  "theme_color": "#131211",
+  "lang": "pt-BR",
+  "categories": ["graphics-design", "productivity"],
+  "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

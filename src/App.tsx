@@ -47,6 +47,11 @@ interface ToastItem {
   msg: string;
 }
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt(): Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
 const DEFAULT_RECENT = [
   '#201f24', '#5b5650', '#c8c2b4', '#ffffff',
   '#e5674f', '#ef9f2e', '#f7d154', '#7cb85c',
@@ -116,6 +121,9 @@ export default function App() {
   const [histVersion, setHistVersion] = useState(0);
   const [sideTab, setSideTab] = useState<'cor' | 'camadas' | 'texturas' | 'ajustes'>('cor');
   const [panelOpen, setPanelOpen] = useState(false);
+  const [installEvt, setInstallEvt] = useState<BeforeInstallPromptEvent | null>(null);
+  const installEvtRef = useRef<BeforeInstallPromptEvent | null>(null);
+  installEvtRef.current = installEvt;
 
   const stageRef = useRef<StageHandle>(null);
   const engineRef = useRef<EngineState>(undefined as unknown as EngineState);
@@ -656,6 +664,39 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // instalação como app (PWA → APK via TWA): captura o prompt nativo do navegador
+  useEffect(() => {
+    const onPrompt = (e: Event) => {
+      e.preventDefault();
+      setInstallEvt(e as BeforeInstallPromptEvent);
+    };
+    const onInstalled = () => {
+      setInstallEvt(null);
+      toast('App instalado! Abra-o pela tela inicial — funciona até offline.', 4200);
+    };
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onPrompt);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const requestInstall = async () => {
+    const evt = installEvtRef.current;
+    if (!evt) {
+      toast('Use o menu do navegador: "Adicionar à tela inicial" ou "Instalar app".');
+      return;
+    }
+    await evt.prompt();
+    const choice = await evt.userChoice;
+    if (choice.outcome === 'accepted') {
+      setInstallEvt(null);
+      toast('Instalação iniciada — acompanhe na tela inicial.');
+    }
+  };
+
   /* ---------- render ---------- */
   const spec = BRUSHES[tool];
 
@@ -666,6 +707,8 @@ export default function App() {
         zoom={zoom}
         canUndo={undoRef.current.length > 0}
         canRedo={redoRef.current.length > 0}
+        canInstall={installEvt !== null}
+        onInstall={requestInstall}
         onNew={() => setModal('new')}
         onUndo={undo}
         onRedo={redo}

@@ -32,13 +32,14 @@ export function IconBtn({
 const Divider = () => <span className="mx-1 h-5 w-px shrink-0 bg-ink-700" />;
 
 export default function TopBar({
-  doc, zoom, canUndo, canRedo,
-  onNew, onUndo, onRedo, onZoomIn, onZoomOut, onFit, onActual, onExport, onKeys,
+  doc, zoom, canUndo, canRedo, canInstall,
+  onNew, onUndo, onRedo, onZoomIn, onZoomOut, onFit, onActual, onExport, onKeys, onInstall,
 }: {
   doc: DocMeta;
   zoom: number;
   canUndo: boolean;
   canRedo: boolean;
+  canInstall: boolean;
   onNew(): void;
   onUndo(): void;
   onRedo(): void;
@@ -48,6 +49,7 @@ export default function TopBar({
   onActual(): void;
   onExport(fmt: 'png' | 'jpeg'): void;
   onKeys(): void;
+  onInstall(): void;
 }) {
   return (
     <header className="flex h-12 shrink-0 items-center gap-1 border-b border-ink-800 bg-ink-900 px-3">
@@ -97,6 +99,18 @@ export default function TopBar({
       <span className="hidden sm:contents">
         <IconBtn title="Atalhos de teclado" onClick={onKeys}><IKeyboard /></IconBtn>
       </span>
+
+      {canInstall && (
+        <button
+          type="button"
+          onClick={onInstall}
+          title="Instalar como app (PWA / APK)"
+          className="ml-1 flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-aqua-500/50 bg-aqua-500/10 px-2.5 text-xs font-semibold text-aqua-300 shadow-[0_0_14px_rgba(63,181,168,0.15)] transition-all hover:bg-aqua-500/20 hover:text-aqua-200 active:scale-95"
+        >
+          <IDownload size={14} /> <span className="hidden sm:inline">Instalar</span>
+        </button>
+      )}
+
       <Divider />
       <button
         type="button"

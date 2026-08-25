@@ -216,4 +216,5 @@ export const TIPS: string[] = [
   'Incline a caneta para alargar o traço do lápis, como grafite de verdade.',
   'O formato Caligráfico mantém o bico em ângulo fixo — perfeito para lettering.',
   'O bico Chato acompanha a direção do gesto, como um pincel de cerdas achatadas.',
+  'Dá para instalar o Traço na tela inicial — e no Android ele vira APK pelo PWABuilder.',
 ];

@@ -171,6 +171,56 @@ export default function SettingsPanel({
         </div>
       </Section>
 
+      <Section title="App & APK">
+        {(() => {
+          const ua = navigator.userAgent;
+          const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+          const isAndroid = /Android/i.test(ua);
+          const isStandalone =
+            window.matchMedia('(display-mode: standalone)').matches ||
+            (navigator as unknown as { standalone?: boolean }).standalone === true;
+
+          if (isStandalone) {
+            return (
+              <div className="flex items-center gap-2.5 rounded-md border border-aqua-500/40 bg-aqua-500/10 px-3 py-2.5">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-aqua-400 shadow-[0_0_8px_rgba(63,181,168,0.8)]" />
+                <p className="text-[10.5px] leading-snug text-aqua-200">
+                  Rodando como app instalado. No Android, use o <strong>PWABuilder</strong> (guia APK.md) para
+                  transformar esta URL num APK assinável.
+                </p>
+              </div>
+            );
+          }
+          if (isIOS) {
+            return (
+              <ol className="list-decimal space-y-1 py-1 pl-4 text-[10.5px] leading-relaxed text-ink-300">
+                <li>No Safari, toque em <strong className="text-ink-100">Compartilhar</strong>.</li>
+                <li>Escolha <strong className="text-ink-100">Adicionar à Tela de Início</strong>.</li>
+                <li>O Traço abre em tela cheia, sem a barra do navegador.</li>
+              </ol>
+            );
+          }
+          return (
+            <div className="space-y-1.5 py-1">
+              <ol className="list-decimal space-y-1 pl-4 text-[10.5px] leading-relaxed text-ink-300">
+                <li>
+                  {isAndroid
+                    ? 'No Chrome, toque no menu e em '
+                    : 'No Chrome/Edge, clique no ícone de instalar na barra de endereço ou em '}
+                  <strong className="text-ink-100">Instalar app / Adicionar à tela inicial</strong>.
+                </li>
+                <li>O app roda em tela cheia e fica disponível offline.</li>
+                <li>
+                  Para um <strong className="text-ink-100">APK de teste</strong>, cole a URL publicada no{' '}
+                  <strong className="text-ink-100">PWABuilder.com</strong> e baixe o pacote Android — veja o guia{' '}
+                  <code className="rounded bg-ink-750 px-1 py-0.5 font-mono text-[9.5px] text-ember-300">APK.md</code>.
+                </li>
+              </ol>
+            </div>
+          );
+        })()}
+      </Section>
+
       <Section title="Dados">
         <div className="flex gap-2 pt-1">
           <button
