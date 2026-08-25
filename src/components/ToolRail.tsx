@@ -10,7 +10,7 @@ export default function ToolRail({
   onTool(t: ToolId): void;
 }) {
   return (
-    <nav className="flex w-[54px] shrink-0 flex-col items-center gap-1 border-r border-ink-800 bg-ink-900 py-2.5">
+    <nav className="hidden w-[54px] shrink-0 flex-col items-center gap-1 border-r border-ink-800 bg-ink-900 py-2.5 md:flex">
       {TOOL_ORDER.map((id, i) => {
         const spec = BRUSHES[id];
         const Icon = TOOL_ICONS[id];

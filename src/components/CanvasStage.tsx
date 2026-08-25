@@ -31,6 +31,13 @@ const CanvasStage = forwardRef<StageHandle, Props>(function CanvasStage(
   const ringRef = useRef<HTMLDivElement>(null);
   const checkerRef = useRef<CanvasPattern | null>(null);
   const dragRef = useRef<{ lx: number; ly: number } | null>(null);
+  // multi-toque (mobile): pinça = zoom, deslocamento do ponto médio = pan
+  const pointersRef = useRef(new Map<number, { x: number; y: number }>());
+  const pinchRef = useRef<{ d: number; mx: number; my: number } | null>(null);
+  const firstTwo = (): [{ x: number; y: number }, { x: number; y: number }] => {
+    const it = pointersRef.current.values();
+    return [it.next().value!, it.next().value!];
+  };
   // o loop rAF captura o primeiro `draw`, então lemos as preferências por ref
   const viewPropsRef = useRef({ canvasShadow, pixelGrid });
   viewPropsRef.current = { canvasShadow, pixelGrid };
@@ -240,6 +247,20 @@ const CanvasStage = forwardRef<StageHandle, Props>(function CanvasStage(
         onPointerDown={(e) => {
           if (e.button === 2) return;
           cvRef.current!.setPointerCapture(e.pointerId);
+          pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (pointersRef.current.size === 2) {
+            // segundo dedo na tela: encerra o traço em curso e entra em modo pinça
+            onUp(sampleFrom(e.nativeEvent));
+            dragRef.current = null;
+            const [a, b] = firstTwo();
+            const rect = cvRef.current!.getBoundingClientRect();
+            pinchRef.current = {
+              d: Math.hypot(a.x - b.x, a.y - b.y),
+              mx: (a.x + b.x) / 2 - rect.left,
+              my: (a.y + b.y) / 2 - rect.top,
+            };
+            return;
+          }
           if (spaceDown || tool === 'pan' || e.button === 1) {
             dragRef.current = { lx: e.clientX, ly: e.clientY };
             return;
@@ -247,6 +268,21 @@ const CanvasStage = forwardRef<StageHandle, Props>(function CanvasStage(
           onDown(sampleFrom(e.nativeEvent));
         }}
         onPointerMove={(e) => {
+          const ptrs = pointersRef.current;
+          if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (pinchRef.current && ptrs.size >= 2) {
+            const [a, b] = firstTwo();
+            const rect = cvRef.current!.getBoundingClientRect();
+            const d = Math.hypot(a.x - b.x, a.y - b.y);
+            const mx = (a.x + b.x) / 2 - rect.left;
+            const my = (a.y + b.y) / 2 - rect.top;
+            const prev = pinchRef.current;
+            if (prev.d > 1) onZoomAt(d / prev.d, mx, my);
+            onPanBy(mx - prev.mx, my - prev.my);
+            pinchRef.current = { d, mx, my };
+            updateRing(mx, my, true);
+            return;
+          }
           // Canetas de alta taxa (S Pen, mesas 240Hz+) entregam várias amostras
           // por frame via coalesced events — consumimos todas para preservar
           // cada detalhe do traço em vez de só a última amostra.
@@ -283,16 +319,22 @@ const CanvasStage = forwardRef<StageHandle, Props>(function CanvasStage(
           }
         }}
         onPointerUp={(e) => {
+          pointersRef.current.delete(e.pointerId);
+          if (pointersRef.current.size < 2) pinchRef.current = null;
           if (dragRef.current) {
             dragRef.current = null;
             return;
           }
           onUp(sampleFrom(e.nativeEvent));
         }}
-        onPointerCancel={() => {
+        onPointerCancel={(e) => {
+          pointersRef.current.delete(e.pointerId);
+          if (pointersRef.current.size < 2) pinchRef.current = null;
           dragRef.current = null;
         }}
-        onPointerLeave={() => {
+        onPointerLeave={(e) => {
+          pointersRef.current.delete(e.pointerId);
+          if (pointersRef.current.size < 2) pinchRef.current = null;
           cursorBus.set(0, 0, false, '', 0);
           updateRing(0, 0, true);
         }}

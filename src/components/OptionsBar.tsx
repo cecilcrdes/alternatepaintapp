@@ -4,7 +4,7 @@ import type { PressureMode, ShapeId, ToolId } from '../lib/types';
 import { BRUSHES, PRESSURE_MODES, SHAPES } from '../lib/types';
 
 export function Slider({
-  label, value, min, max, unit = '', onChange, width = 'w-44',
+  label, value, min, max, unit = '', onChange, width = 'w-44', compact = false,
 }: {
   label: string;
   value: number;
@@ -12,14 +12,21 @@ export function Slider({
   max: number;
   unit?: string;
   width?: string;
+  /** oculta o rótulo em telas estreitas (uso na barra de opções rolável) */
+  compact?: boolean;
   onChange(v: number): void;
 }) {
   const pct = ((value - min) / (max - min)) * 100;
   return (
     <label className={`flex ${width} shrink-0 items-center gap-2`}>
-      <span className="w-[72px] shrink-0 text-right text-[10.5px] font-medium text-ink-400">{label}</span>
+      <span
+        className={`${compact ? 'hidden sm:block' : 'block'} w-[72px] shrink-0 text-right text-[10.5px] font-medium text-ink-400`}
+      >
+        {label}
+      </span>
       <input
         type="range"
+        aria-label={label}
         className="tz-range min-w-0 flex-1"
         min={min}
         max={max}
@@ -124,7 +131,7 @@ export default function OptionsBar({
   const activeShape = SHAPES.find((s) => s.id === shape) ?? SHAPES[0];
 
   return (
-    <div className="flex h-11 shrink-0 items-center gap-4 overflow-x-auto border-b border-ink-800 bg-ink-900 px-4 tz-scroll">
+    <div className="tz-scroll flex h-10 shrink-0 items-center gap-3 overflow-x-auto border-b border-ink-800 bg-ink-900 px-2.5 sm:gap-4 sm:px-4 md:h-11">
       <span className="flex shrink-0 items-center gap-2 font-display text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-300">
         <span className="h-1.5 w-1.5 rounded-full bg-ember-500" />
         {spec.label}
@@ -132,11 +139,11 @@ export default function OptionsBar({
 
       {spec.brushy && (
         <>
-          <Slider label="Tamanho" value={size} min={1} max={200} unit="px" onChange={onSize} />
-          <Slider label="Opacidade" value={opacity} min={1} max={100} unit="%" onChange={onOpacity} />
+          <Slider label="Tamanho" value={size} min={1} max={200} unit="px" onChange={onSize} compact />
+          <Slider label="Opacidade" value={opacity} min={1} max={100} unit="%" onChange={onOpacity} compact />
           {tool !== 'line' && (
             <>
-              <Slider label="Estabilizador" value={stab} min={0} max={20} onChange={onStab} />
+              <Slider label="Estabilizador" value={stab} min={0} max={20} onChange={onStab} compact />
 
               {/* sensibilidade à pressão */}
               <div className="flex shrink-0 items-center gap-2">
@@ -194,10 +201,10 @@ export default function OptionsBar({
                 </div>
               </div>
               {activeShape.hasAngle && (
-                <Slider label="Ângulo" value={shapeAngle} min={0} max={180} unit="°" onChange={onShapeAngle} width="w-36" />
+                <Slider label="Ângulo" value={shapeAngle} min={0} max={180} unit="°" onChange={onShapeAngle} width="w-36" compact />
               )}
               {activeShape.hasAspect && (
-                <Slider label="Abertura" value={shapeAspect} min={10} max={100} unit="%" onChange={onShapeAspect} width="w-36" />
+                <Slider label="Abertura" value={shapeAspect} min={10} max={100} unit="%" onChange={onShapeAspect} width="w-36" compact />
               )}
             </>
           )}
@@ -206,7 +213,7 @@ export default function OptionsBar({
 
       {tool === 'fill' && (
         <>
-          <Slider label="Tolerância" value={tolerance} min={0} max={128} onChange={onTolerance} />
+          <Slider label="Tolerância" value={tolerance} min={0} max={128} onChange={onTolerance} compact />
           <span className="shrink-0 text-[10.5px] text-ink-500">Clique na tela para preencher a camada ativa.</span>
         </>
       )}

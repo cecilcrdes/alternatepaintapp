@@ -80,7 +80,7 @@ export function NewFileModal({
   return (
     <Shell title="Nova tela" subtitle="Escolha um formato ou defina medidas próprias." onClose={onClose}>
       <div className="px-5 py-4">
-        <div className="grid grid-cols-5 gap-2">
+        <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
           {PRESETS.map((p, i) => {
             const ratio = p.w / p.h;
             const boxW = ratio >= 1 ? 40 : 40 * ratio;

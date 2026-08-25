@@ -15,7 +15,8 @@ import { clamp, isHex, rgbToHex } from './lib/color';
 import { buildStroke, compositeDoc, downloadDataUrl, floodFill, layerThumb, makeCanvas, uid } from './lib/engine';
 import type { StrokePoint, StrokeTexture } from './lib/engine';
 import { getTextureTile } from './lib/textures';
-import { IDroplet, IGrid, ILayers, ISliders } from './components/Icon';
+import { IDroplet, IGrid, ILayers, ISliders, IX } from './components/Icon';
+import ToolDock from './components/ToolDock';
 
 /* ------------------------------------------------------------------ */
 
@@ -114,6 +115,7 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [histVersion, setHistVersion] = useState(0);
   const [sideTab, setSideTab] = useState<'cor' | 'camadas' | 'texturas' | 'ajustes'>('cor');
+  const [panelOpen, setPanelOpen] = useState(false);
 
   const stageRef = useRef<StageHandle>(null);
   const engineRef = useRef<EngineState>(undefined as unknown as EngineState);
@@ -622,10 +624,32 @@ export default function App() {
     };
   }, []);
 
-  // boas-vindas
+  // iOS Safari: bloqueia o zoom de página por gesto nativo —
+  // o zoom do app é feito com a pinça sobre a tela de pintura
   useEffect(() => {
+    const prevent = (e: Event) => e.preventDefault();
+    const opts = { passive: false };
+    document.addEventListener('gesturestart', prevent, opts);
+    document.addEventListener('gesturechange', prevent, opts);
+    document.addEventListener('gestureend', prevent, opts);
+    return () => {
+      document.removeEventListener('gesturestart', prevent);
+      document.removeEventListener('gesturechange', prevent);
+      document.removeEventListener('gestureend', prevent);
+    };
+  }, []);
+
+  // boas-vindas (mensagem adaptada ao tipo de ponteiro)
+  useEffect(() => {
+    const coarse = window.matchMedia('(pointer: coarse)').matches;
     const id = window.setTimeout(
-      () => toast('Bem-vindo ao Traço! Arraste para pintar · Ctrl+roda dá zoom · Espaço move a tela.', 5200),
+      () =>
+        toast(
+          coarse
+            ? 'Bem-vindo ao Traço! Um dedo pinta · pinça dá zoom · dois dedos movem a tela.'
+            : 'Bem-vindo ao Traço! Arraste para pintar · Ctrl+roda dá zoom · Espaço move a tela.',
+          5200,
+        ),
       500,
     );
     return () => window.clearTimeout(id);
@@ -703,7 +727,34 @@ export default function App() {
           />
         </main>
 
-        <aside className="flex w-[276px] shrink-0 flex-col border-l border-ink-800 bg-ink-900">
+        {/* backdrop do drawer (mobile) */}
+        {panelOpen && (
+          <button
+            type="button"
+            aria-label="Fechar painel"
+            onClick={() => setPanelOpen(false)}
+            className="fixed inset-0 z-40 cursor-default bg-black/55 backdrop-blur-[1.5px] md:hidden"
+          />
+        )}
+
+        <aside
+          className={`fixed inset-y-0 right-0 z-50 flex w-[min(320px,88vw)] flex-col border-l border-ink-800 bg-ink-900 shadow-[-18px_0_60px_rgba(0,0,0,0.55)] transition-transform duration-200 ease-out md:static md:z-auto md:w-[276px] md:shrink-0 md:translate-x-0 md:shadow-none ${
+            panelOpen ? 'translate-x-0' : 'translate-x-full'
+          }`}
+        >
+          {/* cabeçalho do drawer (mobile) */}
+          <div className="flex shrink-0 items-center justify-between border-b border-ink-800 px-3 py-2 md:hidden">
+            <span className="font-display text-[11px] font-bold uppercase tracking-[0.2em] text-ink-300">Painel</span>
+            <button
+              type="button"
+              onClick={() => setPanelOpen(false)}
+              aria-label="Fechar painel"
+              className="grid h-8 w-8 place-items-center rounded-md text-ink-400 transition-all hover:bg-ink-750 hover:text-ink-100 active:scale-90"
+            >
+              <IX size={16} />
+            </button>
+          </div>
+
           {/* abas do painel lateral */}
           <div className="flex shrink-0 border-b border-ink-800">
             {([
@@ -785,20 +836,40 @@ export default function App() {
         </aside>
       </div>
 
-      <StatusBar
-        zoom={zoom}
-        toolLabel={spec.label}
-        brushSize={size}
-        brushy={spec.brushy}
-        showTips={prefs.showTips}
-        onOpenKeys={() => setModal('keys')}
-      />
+      {/* dock de ferramentas (mobile) */}
+      <ToolDock tool={tool} brushSize={size} onTool={setTool} />
+
+      {/* botão flutuante do painel (mobile) */}
+      {!panelOpen && (
+        <button
+          type="button"
+          onClick={() => setPanelOpen(true)}
+          aria-label="Abrir painel de cor, camadas, texturas e ajustes"
+          className="fixed bottom-[calc(4.9rem+env(safe-area-inset-bottom))] right-3 z-30 grid h-12 w-12 place-items-center rounded-full bg-ember-500 text-ink-950 shadow-[0_6px_22px_rgba(239,159,46,0.45)] transition-all duration-150 hover:bg-ember-400 active:scale-90 md:hidden"
+        >
+          <ILayers size={20} />
+          <span className="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-ink-950 px-1 font-mono text-[8.5px] font-semibold text-ember-300 shadow">
+            {layers.length}
+          </span>
+        </button>
+      )}
+
+      <div className="hidden md:block">
+        <StatusBar
+          zoom={zoom}
+          toolLabel={spec.label}
+          brushSize={size}
+          brushy={spec.brushy}
+          showTips={prefs.showTips}
+          onOpenKeys={() => setModal('keys')}
+        />
+      </div>
 
       {modal === 'new' && <NewFileModal onClose={() => setModal(null)} onCreate={createDoc} />}
       {modal === 'keys' && <KeysModal onClose={() => setModal(null)} />}
 
       {/* toasts */}
-      <div className="pointer-events-none fixed bottom-10 right-4 z-[60] flex flex-col items-end gap-2">
+      <div className="pointer-events-none fixed bottom-[calc(5.4rem+env(safe-area-inset-bottom))] right-3 z-[60] flex max-w-[86vw] flex-col items-end gap-2 md:bottom-10 md:right-4">
         {toasts.map((t) => (
           <div
             key={t.id}
