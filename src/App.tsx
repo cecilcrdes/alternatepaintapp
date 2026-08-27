@@ -62,6 +62,16 @@ function makeLayer(name: string, w: number, h: number): Layer {
   return { id: uid(), name, visible: true, opacity: 1, blend: 'source-over', canvas: makeCanvas(w, h), thumb: '' };
 }
 
+// Alguns navegadores devolvem null após muitos contextos de canvas criados;
+// um contexto "morto" evita corromper o documento em sessões longas.
+function layerCtx(canvas: HTMLCanvasElement): CanvasRenderingContext2D | null {
+  try {
+    return canvas.getContext('2d');
+  } catch {
+    return null;
+  }
+}
+
 function createEngine(doc: DocMeta): EngineState {
   return { doc, layers: [], zoom: 0.5, pan: { x: 80, y: 60 }, flat: makeCanvas(doc.w, doc.h), stroke: null, dirty: true };
 }
@@ -153,6 +163,7 @@ export default function App() {
   const activeIdRef = useRef(activeId); activeIdRef.current = activeId;
   const layersRef = useRef(layers); layersRef.current = layers;
   const docRef = useRef(doc); docRef.current = doc;
+  const modalRef = useRef(modal); modalRef.current = modal;
 
   // seleciona a primeira camada na montagem
   useEffect(() => {
@@ -269,8 +280,10 @@ export default function App() {
     if (!layer) return;
     if (!layer.visible) { toast('A camada ativa está oculta — reative o olho para pintar.'); return; }
 
+    const lctx = layerCtx(layer.canvas);
+    if (!lctx) { toast('O navegador ficou sem contextos de canvas — recarregue a página.'); return; }
     const sc = makeCanvas(d.w, d.h);
-    const before = layer.canvas.getContext('2d')!.getImageData(0, 0, d.w, d.h);
+    const before = lctx.getImageData(0, 0, d.w, d.h);
     strokeRef.current = {
       canvas: sc,
       erase: t === 'eraser',
@@ -367,8 +380,8 @@ export default function App() {
     setStroking(false);
 
     const layer = layersRef.current.find((l) => l.id === s.layerId);
-    if (layer) {
-      const lctx = layer.canvas.getContext('2d')!;
+    const lctx = layer ? layerCtx(layer.canvas) : null;
+    if (layer && lctx) {
       lctx.save();
       lctx.globalAlpha = opacityRef.current / 100;
       if (s.erase) lctx.globalCompositeOperation = 'destination-out';
@@ -417,7 +430,8 @@ export default function App() {
     const layer = layersRef.current.find((l) => l.id === activeIdRef.current);
     if (!layer) return;
     if (!layer.visible) { toast('A camada ativa está oculta.'); return; }
-    const lctx = layer.canvas.getContext('2d')!;
+    const lctx = layerCtx(layer.canvas);
+    if (!lctx) return;
     const before = lctx.getImageData(0, 0, layer.canvas.width, layer.canvas.height);
     const changed = floodFill(layer.canvas, pt.x, pt.y, colorRef.current, toleranceRef.current);
     if (!changed) return;
@@ -430,11 +444,12 @@ export default function App() {
 
   /* ---------- histórico ---------- */
   const undo = () => {
+    if (strokeRef.current) return; // traço em andamento — ignora
     const entry = undoRef.current.pop();
     if (!entry) return;
     const layer = layersRef.current.find((l) => l.id === entry.layerId);
     if (!layer) { toast('A camada desse passo não existe mais.'); bump(); return; }
-    layer.canvas.getContext('2d')!.putImageData(entry.before, 0, 0);
+    layerCtx(layer.canvas)?.putImageData(entry.before, 0, 0);
     redoRef.current.push(entry);
     refreshThumb(layer.id);
     engineRef.current.dirty = true;
@@ -446,7 +461,7 @@ export default function App() {
     if (!entry) return;
     const layer = layersRef.current.find((l) => l.id === entry.layerId);
     if (!layer) { toast('A camada desse passo não existe mais.'); bump(); return; }
-    layer.canvas.getContext('2d')!.putImageData(entry.after, 0, 0);
+    layerCtx(layer.canvas)?.putImageData(entry.after, 0, 0);
     undoRef.current.push(entry);
     refreshThumb(layer.id);
     engineRef.current.dirty = true;
@@ -504,7 +519,8 @@ export default function App() {
     if (idx <= 0) return;
     const top = layers[idx];
     const bottom = layers[idx - 1];
-    const bctx = bottom.canvas.getContext('2d')!;
+    const bctx = layerCtx(bottom.canvas);
+    if (!bctx) { toast('Sem contexto de canvas disponível para mesclar.'); return; }
     bctx.save();
     bctx.globalAlpha = top.opacity;
     bctx.globalCompositeOperation = (top.blend as GlobalCompositeOperation) || 'source-over';
@@ -579,8 +595,9 @@ export default function App() {
     const target = e.target as HTMLElement | null;
     const inField = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
 
-    if (e.key === 'Escape') { setModal(null); return; }
+    if (e.key === 'Escape') { setModal(null); setPanelOpen(false); return; }
     if (inField) return;
+    if (modalRef.current) return; // com modal aberto, só o Escape age
 
     if (e.code === 'Space') { setSpaceDown(true); e.preventDefault(); return; }
     if (e.key === 'Alt') {
@@ -630,6 +647,21 @@ export default function App() {
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
     };
+  }, []);
+
+  // Se a janela perde o foco com Alt (conta-gotas) ou Espaço (pan) segurados,
+  // o keyup nunca chega — destrava os estados para não voltar "preso" do Alt+Tab
+  useEffect(() => {
+    const onBlur = () => {
+      if (altToolRef.current !== null) {
+        setTool(altToolRef.current);
+        altToolRef.current = null;
+      }
+      setSpaceDown(false);
+      setPanelOpen(false);
+    };
+    window.addEventListener('blur', onBlur);
+    return () => window.removeEventListener('blur', onBlur);
   }, []);
 
   // iOS Safari: bloqueia o zoom de página por gesto nativo —
